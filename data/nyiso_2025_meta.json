@@ -79,6 +79,15 @@
     }
   ],
   "sign_convention": "NYISO LBMP = Energy + Marginal_Cost_Losses - Marginal_Cost_Congestion; binary stores Congestion = -MCC_nyiso so LBMP = Energy + Losses + Congestion",
+  "preprocessing": {
+    "btm_solar_gap_fill": "exact linear interpolation v0 + ((k - lo) / (hi - lo)) * (v1 - v0) across original gap endpoints",
+    "rt_wind_hourly_aggregation": "exact duration-weighted integration across interval-ending RTD timestamps split at 3600s hour boundaries",
+    "rt_wind_stats": {
+      "total_observations": 107333,
+      "irregular_hours_ne_12_obs": 961,
+      "full_3600s_covered_hours": 8760
+    }
+  },
   "imputation_counts": {
     "damlbmp": 0,
     "palIntegrated_zone_hours": 0,

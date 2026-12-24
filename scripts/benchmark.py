@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
 """Interleaved multi-rep benchmark harness for lmpstats-silicon.
 
-Runs interleaved warmup + measurement repetitions across:
+Runs 15 interleaved measurement repetitions (after 2 interleaved warmups) across ALL 4 engines:
   1. dist/lmpstats_arm64 (raw Python-emitted ARM64+NEON Mach-O, zero libc/libm)
-  2. baselines/c/lmpstats_c_simd (matched NEON-C, clang -O3)
+  2. baselines/c/lmpstats_c_simd (matched 8-accumulator NEON-C, clang -O3)
   3. baselines/c/lmpstats_c (matched Scalar-C, clang -O3 -fno-tree-vectorize -fno-slp-vectorize)
-  4. Independent Python/NumPy oracle
+  4. Independent Python/NumPy oracle (scripts/oracle.py)
 
 Records live CNTFRQ_EL0 per binary, converts ticks to nanoseconds using
 overflow-safe integer arithmetic, verifies Class-A (< 1e-12) oracle agreement
-for every binary, captures binary SHA-256s and otool NEON instruction counts,
-and writes `data/benchmark_results.json`.
+(reporting bounded, true unfloored relative, and absolute error), computes
+exact NYISO corridor Total/Congestion/Losses decompositions and L=168h
+block-length sensitivity CIs, and writes `data/benchmark_results.json`.
 """
 
 import argparse
+import datetime as dt
 import hashlib
 import json
 import platform
@@ -25,10 +27,18 @@ import tempfile
 import time
 from pathlib import Path
 
+import numpy as np
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from scripts.oracle import compare_results, compute_oracle, load_lmp1, load_lmpo
+from scripts.oracle import (
+    compare_results_detailed,
+    compute_oracle,
+    load_lmp1,
+    load_lmpo,
+    splitmix64_indices,
+)
 
 DATA_BIN = ROOT / "data" / "nyiso_2025_lmp.bin"
 META_JSON = ROOT / "data" / "nyiso_2025_meta.json"
@@ -84,72 +94,125 @@ def summarize_ns(samples_ns: list[int]) -> dict:
     }
 
 
+def count_midnight_aligned_blocks(inp: dict) -> dict:
+    """Count how many L=24h moving blocks start at local midnight (00:00 Eastern)."""
+    T = inp["n_hours"]
+    B = inp["n_boot"]
+    L = inp["block_len"]
+    M = T - L + 1
+    K = T // L
+    idx = splitmix64_indices(inp["seed"], B, K, M)
+    # Build UTC epoch hours for 2025 (matching fetch_data.py)
+    start_utc = int(dt.datetime(2025, 1, 1, 5, 0, tzinfo=dt.timezone.utc).timestamp())
+    # Eastern DST transitions in 2025
+    dst_start_utc = int(dt.datetime(2025, 3, 9, 7, 0, tzinfo=dt.timezone.utc).timestamp())
+    dst_end_utc = int(dt.datetime(2025, 11, 2, 6, 0, tzinfo=dt.timezone.utc).timestamp())
+    is_midnight = np.zeros(T, dtype=bool)
+    for t in range(T):
+        ts = start_utc + t * 3600
+        off = -4 if (dst_start_utc <= ts < dst_end_utc) else -5
+        local_dt = dt.datetime.fromtimestamp(ts, tz=dt.timezone(dt.timedelta(hours=off)))
+        if local_dt.hour == 0:
+            is_midnight[t] = True
+    aligned = int(np.sum(is_midnight[idx]))
+    total = int(idx.size)
+    return {
+        "midnight_aligned_blocks": aligned,
+        "total_sampled_blocks": total,
+        "midnight_aligned_pct": round(100.0 * aligned / total, 2),
+    }
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run interleaved multi-rep benchmark and emit JSON receipt.")
+    parser = argparse.ArgumentParser(description="Run interleaved multi-rep benchmark across all 4 engines.")
     parser.add_argument("--warmup", type=int, default=2, help="Interleaved warmup reps (default 2).")
-    parser.add_argument("--reps", type=int, default=15, help="Interleaved measurement reps (default 15).")
-    parser.add_argument("--oracle-reps", type=int, default=5, help="Python/NumPy oracle timing reps (default 5).")
+    parser.add_argument("--reps", type=int, default=15, help="Interleaved measurement reps for ALL engines (default 15).")
     args = parser.parse_args()
 
     meta = json.loads(META_JSON.read_text(encoding="utf-8"))
     znames = [z["name"] for z in meta["zones"]]
-
     inp = load_lmp1(DATA_BIN)
-    oracle_samples_ns: list[int] = []
-    ref = None
-    for _ in range(args.oracle_reps):
-        t0 = time.perf_counter_ns()
-        ref = compute_oracle(inp)
-        oracle_samples_ns.append(time.perf_counter_ns() - t0)
 
-    targets = [
+    native_targets = [
         ("arm64_neon", ARM64_BIN),
         ("c_neon", NEON_C_BIN),
         ("c_scalar", SCALAR_C_BIN),
     ]
+    all_engines = ["arm64_neon", "c_neon", "c_scalar", "python_numpy_oracle"]
+    bin_map = dict(native_targets)
 
-    compute_ns: dict[str, list[int]] = {k: [] for k, _ in targets}
-    total_ns: dict[str, list[int]] = {k: [] for k, _ in targets}
-    wall_ns: dict[str, list[int]] = {k: [] for k, _ in targets}
+    compute_ns: dict[str, list[int]] = {k: [] for k in all_engines}
+    total_ns: dict[str, list[int]] = {k: [] for k, _ in native_targets}
+    wall_ns: dict[str, list[int]] = {k: [] for k, _ in native_targets}
     freqs: dict[str, int] = {}
     kflags: dict[str, int] = {}
     oracle_checks: dict[str, dict] = {}
+    ref = None
 
     with tempfile.TemporaryDirectory(prefix="lmpstats_bench_") as tmpdir:
         tmp = Path(tmpdir)
-        out_paths = {k: tmp / f"{k}.lmpo" for k, _ in targets}
+        out_paths = {k: tmp / f"{k}.lmpo" for k, _ in native_targets}
 
-        # Warmup (interleaved)
+        # Interleaved warmup across all 4 engines
         for _ in range(args.warmup):
-            for k, bpath in targets:
-                subprocess.run([str(bpath), str(DATA_BIN), str(out_paths[k])], check=True)
+            for k in all_engines:
+                if k == "python_numpy_oracle":
+                    ref = compute_oracle(inp)
+                else:
+                    subprocess.run([str(bin_map[k]), str(DATA_BIN), str(out_paths[k])], check=True)
+
+        if ref is None:
+            ref = compute_oracle(inp)
 
         # Verify Class-A oracle match once per binary before timing loop
-        for k, _ in targets:
+        for k, _ in native_targets:
             got = load_lmpo(out_paths[k])
-            ok, max_err, worst = compare_results(ref, got, tol=1e-12)
-            if not ok:
-                raise RuntimeError(f"Oracle mismatch for {k}: max_err={max_err}, worst={worst}")
-            oracle_checks[k] = {"pass": ok, "max_rel_err": max_err, "worst_field": worst}
+            chk = compare_results_detailed(ref, got, tol=1e-12)
+            if not chk["pass"]:
+                raise RuntimeError(f"Oracle mismatch for {k}: {chk}")
+            oracle_checks[k] = chk
             freqs[k] = int(got["cntfrq_el0"])
             kflags[k] = int(got["kernel_flags"])
 
-        # Interleaved measurement reps (rotating order each rep to remove drift bias)
+        # Interleaved measurement reps across ALL 4 engines (rotating order each rep)
         for rep in range(args.reps):
-            order = targets[rep % len(targets):] + targets[:rep % len(targets)]
-            for k, bpath in order:
-                t0 = time.perf_counter_ns()
-                subprocess.run([str(bpath), str(DATA_BIN), str(out_paths[k])], check=True)
-                w_ns = time.perf_counter_ns() - t0
-                got = load_lmpo(out_paths[k])
-                f_hz = int(got["cntfrq_el0"])
-                freqs[k] = f_hz
-                compute_ns[k].append(ticks_to_ns_safe(int(got["compute_ticks"]), f_hz))
-                total_ns[k].append(ticks_to_ns_safe(int(got["total_ticks"]), f_hz))
-                wall_ns[k].append(w_ns)
+            order = all_engines[rep % len(all_engines):] + all_engines[:rep % len(all_engines)]
+            for k in order:
+                if k == "python_numpy_oracle":
+                    t0 = time.perf_counter_ns()
+                    compute_oracle(inp)
+                    compute_ns[k].append(time.perf_counter_ns() - t0)
+                else:
+                    t0 = time.perf_counter_ns()
+                    subprocess.run([str(bin_map[k]), str(DATA_BIN), str(out_paths[k])], check=True)
+                    w_ns = time.perf_counter_ns() - t0
+                    got = load_lmpo(out_paths[k])
+                    f_hz = int(got["cntfrq_el0"])
+                    freqs[k] = f_hz
+                    compute_ns[k].append(ticks_to_ns_safe(int(got["compute_ticks"]), f_hz))
+                    total_ns[k].append(ticks_to_ns_safe(int(got["total_ticks"]), f_hz))
+                    wall_ns[k].append(w_ns)
 
-        # Grab final ARM64 output for verified economic findings & NYC-WEST rolling trajectory sample
         arm_out = load_lmpo(out_paths["arm64_neon"])
+
+    # Compute L=168h (weekly block) sensitivity CIs for honest disclosure
+    inp_168 = dict(inp)
+    inp_168["block_len"] = 168
+    ref_168 = compute_oracle(inp_168)
+    sensitivity_168 = []
+    for i, z in enumerate(ref_168["zones"]):
+        sensitivity_168.append({
+            "letter": meta["zones"][i]["letter"],
+            "name": znames[i],
+            "solar_cap_rate": z["solar_cap_rate"],
+            "solar_cr_ci_lo_168h": z["solar_cr_ci_lo"],
+            "solar_cr_ci_hi_168h": z["solar_cr_ci_hi"],
+            "wind_cap_rate": z["wind_cap_rate"],
+            "wind_cr_ci_lo_168h": z["wind_cr_ci_lo"],
+            "wind_cr_ci_hi_168h": z["wind_cr_ci_hi"],
+        })
+
+    midnight_stats = count_midnight_aligned_blocks(inp)
 
     cpu_brand = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
     mem_bytes = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True).strip())
@@ -158,9 +221,8 @@ def main() -> int:
     arm_med = summarize_ns(compute_ns["arm64_neon"])["median_ms"]
     c_neon_med = summarize_ns(compute_ns["c_neon"])["median_ms"]
     c_scalar_med = summarize_ns(compute_ns["c_scalar"])["median_ms"]
-    py_med = summarize_ns(oracle_samples_ns)["median_ms"]
+    py_med = summarize_ns(compute_ns["python_numpy_oracle"])["median_ms"]
 
-    # Extract key NYISO economic summaries directly from verified ARM64 output
     zonal_table = []
     for i, z in enumerate(arm_out["zones"]):
         rec = dict(z)
@@ -169,17 +231,36 @@ def main() -> int:
         rec["ptid"] = meta["zones"][i]["ptid"]
         zonal_table.append(rec)
 
+    # Exact corridor Total LBMP Spread vs Congestion (-MCC) vs Losses decomposition
+    cong_arr = inp["cong"]
+    mcl_arr = inp["mcl"]
     pair_table = []
     nyc_west_idx = None
     longil_north_idx = None
     longil_west_idx = None
     for idx, pr in enumerate(arm_out["pairs"]):
-        a_name = znames[pr["zone_a"]]
-        b_name = znames[pr["zone_b"]]
+        a_i = int(pr["zone_a"])
+        b_i = int(pr["zone_b"])
+        a_name = znames[a_i]
+        b_name = znames[b_i]
+        d_cong = cong_arr[b_i] - cong_arr[a_i]
+        d_loss = mcl_arr[b_i] - mcl_arr[a_i]
+        cong_sp_mean = float(np.mean(d_cong))
+        loss_sp_mean = float(np.mean(d_loss))
+        total_sp_mean = float(pr["mean_spread"])
+        p99_cong = float(np.quantile(d_cong, 0.99, method="linear"))
+        p99_loss = float(np.quantile(d_loss, 0.99, method="linear"))
         rec = dict(pr)
         rec["zone_a_name"] = a_name
         rec["zone_b_name"] = b_name
         rec["pair_label"] = f"{b_name} - {a_name}"
+        rec["cong_spread_mean"] = cong_sp_mean
+        rec["loss_spread_mean"] = loss_sp_mean
+        rec["energy_residual_mean"] = total_sp_mean - cong_sp_mean - loss_sp_mean
+        rec["cong_spread_share"] = (cong_sp_mean / total_sp_mean) if abs(total_sp_mean) > 1e-9 else 0.0
+        rec["loss_spread_share"] = (loss_sp_mean / total_sp_mean) if abs(total_sp_mean) > 1e-9 else 0.0
+        rec["p99_cong_spread"] = p99_cong
+        rec["p99_loss_spread"] = p99_loss
         pair_table.append(rec)
         if a_name == "WEST" and b_name == "N.Y.C.":
             nyc_west_idx = idx
@@ -188,13 +269,21 @@ def main() -> int:
         if a_name == "WEST" and b_name == "LONGIL":
             longil_west_idx = idx
 
-    # Downsample daily (every 24h) rolling 168h volatility for NYC-WEST & LONGIL-NORTH for plotting
     nyc_west_r168_daily = [round(float(x), 4) for x in arm_out["roll168"][nyc_west_idx, ::24]]
     longil_north_r168_daily = [round(float(x), 4) for x in arm_out["roll168"][longil_north_idx, ::24]]
     longil_west_r168_daily = [round(float(x), 4) for x in arm_out["roll168"][longil_west_idx, ::24]]
 
     result = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "benchmark_protocol": {
+            "warmup_reps": args.warmup,
+            "measurement_reps_all_engines": args.reps,
+            "interleaved_rotating_order": True,
+            "pretouch_pages_before_compute_timer": True,
+            "reciprocals_before_compute_timer": True,
+            "neon_c_accumulators": 8,
+            "arm64_accumulators": 8,
+        },
         "environment": {
             "cpu_brand": cpu_brand,
             "ram_gb": round(mem_bytes / (1024 ** 3)),
@@ -249,7 +338,7 @@ def main() -> int:
                 "wall": summarize_ns(wall_ns["c_scalar"]),
             },
             "python_numpy_oracle": {
-                "compute": summarize_ns(oracle_samples_ns),
+                "compute": summarize_ns(compute_ns["python_numpy_oracle"]),
             },
         },
         "speedups": {
@@ -271,15 +360,17 @@ def main() -> int:
                 "longil_west": longil_west_r168_daily,
                 "longil_north": longil_north_r168_daily,
             },
+            "block_length_sensitivity_168h": sensitivity_168,
+            "bootstrap_block_alignment_24h": midnight_stats,
         },
     }
 
     OUT_JSON.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(f"Wrote {OUT_JSON}")
     print(f"ARM64+NEON compute median : {arm_med:.3f} ms (freq={freqs['arm64_neon']} Hz, size={ARM64_BIN.stat().st_size:,} B)")
-    print(f"NEON-C     compute median : {c_neon_med:.3f} ms (freq={freqs['c_neon']} Hz)")
+    print(f"NEON-C 8ac compute median : {c_neon_med:.3f} ms (freq={freqs['c_neon']} Hz)")
     print(f"Scalar-C   compute median : {c_scalar_med:.3f} ms (freq={freqs['c_scalar']} Hz)")
-    print(f"NumPy Py   compute median : {py_med:.3f} ms")
+    print(f"NumPy Py   compute median : {py_med:.3f} ms (n_reps={args.reps})")
     print(f"Speedups (compute): {result['speedups']}")
     return 0
 

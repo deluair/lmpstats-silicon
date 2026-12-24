@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Independent Python/NumPy/Pandas reference oracle for LMP analytics.
+"""Independent Python/NumPy reference oracle for wholesale electricity LMP analytics.
 
 Reads an LMP1 binary file, independently computes every zonal LMP decomposition,
-regime frequency, quantile, renewable capture price/rate, 55-pair spatial
-congestion spread matrix, 168h & 720h rolling volatility trajectory, and
-SplitMix64 day-block bootstrap CI using NumPy/Pandas, and either writes a
-reference LMPO binary or compares an existing LMPO binary to `< 1e-12`.
+regime frequency, quantile, renewable capture price/rate, 55-pair spatial LBMP
+spread matrix, 168h & 720h rolling volatility trajectory, and SplitMix64
+moving-block bootstrap CI using NumPy, and compares an LMPO binary to `< 1e-12`
+while reporting bounded error, true unfloored relative error, and absolute error.
 """
 
 import argparse
@@ -26,6 +26,8 @@ FLAG_ZERO_WIND = 1 << 3
 FLAG_UNSTABLE_SOLAR_CR = 1 << 4
 FLAG_UNSTABLE_WIND_CR = 1 << 5
 FLAG_ZERO_VARIANCE = 1 << 6
+FLAG_PARTIAL_BOOT_SOLAR = 1 << 7
+FLAG_PARTIAL_BOOT_WIND = 1 << 8
 
 ZONE_STRUCT = "<27d4Qd"  # 32 * 8 = 256 bytes
 PAIR_STRUCT = "<2Q18d"   # 20 * 8 = 160 bytes
@@ -117,12 +119,14 @@ def compute_oracle(inp: dict) -> dict:
     roll168_len = (T - 168 + 1) if T >= 168 else 0
     roll720_len = (T - 720 + 1) if T >= 720 else 0
 
-    # Block bootstrap (shared resample across zones & pairs per replicate)
+    # Moving-block bootstrap (shared resample across zones & pairs per replicate)
+    # Excludes undefined replicate capture rates (|P_bar_b| < cap_eps or zero gen)
+    # rather than injecting zeros into the percentile sample.
     M = T - L + 1
     K = T // L
     if B > 0:
         idx = splitmix64_indices(seed, B, K, M)
-        # Prefix sums of length T+1
+
         def block_sums_2d(mat: np.ndarray) -> np.ndarray:
             pref = np.zeros((Z, T + 1), dtype=np.float64)
             np.cumsum(mat, axis=1, out=pref[:, 1:])
@@ -138,8 +142,8 @@ def compute_oracle(inp: dict) -> dict:
 
         denom_hours = float(K * L)
         boot_mean_P = np.empty((Z, B), dtype=np.float64)
-        boot_solar_cr = np.empty((Z, B), dtype=np.float64)
-        boot_wind_cr = np.empty((Z, B), dtype=np.float64)
+        boot_solar_cr_valid: list[np.ndarray] = []
+        boot_wind_cr_valid: list[np.ndarray] = []
 
         sum_W_b = blk_W[idx].sum(axis=1)  # shape (B,)
         for z in range(Z):
@@ -150,19 +154,16 @@ def compute_oracle(inp: dict) -> dict:
             mean_P_b = sum_P_b / denom_hours
             boot_mean_P[z] = mean_P_b
             valid_mean = np.abs(mean_P_b) >= eps
-            scr = np.zeros(B, dtype=np.float64)
-            mask_s = valid_mean & (sum_S_b > 0.0)
-            scr[mask_s] = (sum_SP_b[mask_s] / sum_S_b[mask_s]) / mean_P_b[mask_s]
-            boot_solar_cr[z] = scr
 
-            wcr = np.zeros(B, dtype=np.float64)
+            mask_s = valid_mean & (sum_S_b > 0.0)
+            boot_solar_cr_valid.append((sum_SP_b[mask_s] / sum_S_b[mask_s]) / mean_P_b[mask_s])
+
             mask_w = valid_mean & (sum_W_b > 0.0)
-            wcr[mask_w] = (sum_WP_b[mask_w] / sum_W_b[mask_w]) / mean_P_b[mask_w]
-            boot_wind_cr[z] = wcr
+            boot_wind_cr_valid.append((sum_WP_b[mask_w] / sum_W_b[mask_w]) / mean_P_b[mask_w])
     else:
         boot_mean_P = None
-        boot_solar_cr = None
-        boot_wind_cr = None
+        boot_solar_cr_valid = []
+        boot_wind_cr_valid = []
 
     zones_out = []
     sum_W = float(np.sum(wind))
@@ -240,8 +241,23 @@ def compute_oracle(inp: dict) -> dict:
             zflags |= FLAG_UNSTABLE_WIND_CR
 
         if B > 0:
-            solar_cr_ci_lo, solar_cr_ci_hi = [float(x) for x in np.quantile(boot_solar_cr[z], [0.025, 0.975], method="linear")]
-            wind_cr_ci_lo, wind_cr_ci_hi = [float(x) for x in np.quantile(boot_wind_cr[z], [0.025, 0.975], method="linear")]
+            vs = boot_solar_cr_valid[z]
+            if vs.size > 0:
+                solar_cr_ci_lo, solar_cr_ci_hi = [float(x) for x in np.quantile(vs, [0.025, 0.975], method="linear")]
+                if vs.size < B:
+                    zflags |= FLAG_PARTIAL_BOOT_SOLAR
+            else:
+                solar_cr_ci_lo = solar_cr_ci_hi = 0.0
+                zflags |= FLAG_UNSTABLE_SOLAR_CR
+
+            vw = boot_wind_cr_valid[z]
+            if vw.size > 0:
+                wind_cr_ci_lo, wind_cr_ci_hi = [float(x) for x in np.quantile(vw, [0.025, 0.975], method="linear")]
+                if vw.size < B:
+                    zflags |= FLAG_PARTIAL_BOOT_WIND
+            else:
+                wind_cr_ci_lo = wind_cr_ci_hi = 0.0
+                zflags |= FLAG_UNSTABLE_WIND_CR
         else:
             solar_cr_ci_lo = solar_cr_ci_hi = solar_cap_rate
             wind_cr_ci_lo = wind_cr_ci_hi = wind_cap_rate
@@ -367,66 +383,123 @@ def load_lmpo(path: Path) -> dict:
     }
 
 
-def compare_results(ref: dict, got: dict, tol: float = 1e-12) -> tuple[bool, float, str]:
-    max_err = 0.0
-    worst = ""
+def compare_results_detailed(ref: dict, got: dict, tol: float = 1e-12) -> dict:
+    """Compare LMPO output against NumPy oracle, reporting bounded, true unfloored relative, and absolute error."""
+    max_bounded = 0.0
+    worst_bounded = ""
+    max_true_rel = 0.0
+    worst_true_rel = ""
+    max_abs = 0.0
+    worst_abs = ""
+
+    def fail(msg: str) -> dict:
+        return {
+            "pass": False,
+            "max_bounded_err": float("inf"),
+            "worst_bounded_field": msg,
+            "max_true_rel_err": float("inf"),
+            "worst_true_rel_field": msg,
+            "max_abs_err": float("inf"),
+            "worst_abs_field": msg,
+        }
+
     for key in ("n_zones", "n_hours", "n_pairs", "n_boot", "roll168_len", "roll720_len"):
         if ref[key] != got[key]:
-            return False, float("inf"), f"header mismatch {key}: ref={ref[key]} got={got[key]}"
+            return fail(f"header mismatch {key}: ref={ref[key]} got={got[key]}")
+
+    def update_scalar(label: str, rv: float, gv: float) -> str | None:
+        nonlocal max_bounded, worst_bounded, max_true_rel, worst_true_rel, max_abs, worst_abs
+        if not math.isfinite(rv) or not math.isfinite(gv):
+            return f"{label} non-finite: ref={rv} got={gv}"
+        ae = abs(rv - gv)
+        be = ae / max(1.0, abs(rv))
+        if be > max_bounded:
+            max_bounded = be
+            worst_bounded = f"{label} (ref={rv:.15g}, got={gv:.15g})"
+        if ae > max_abs:
+            max_abs = ae
+            worst_abs = f"{label} (ref={rv:.15g}, got={gv:.15g})"
+        if abs(rv) > 0.0:
+            re_val = ae / abs(rv)
+            if re_val > max_true_rel:
+                max_true_rel = re_val
+                worst_true_rel = f"{label} (ref={rv:.15g}, got={gv:.15g})"
+        return None
 
     int_zone_fields = {"neg_hours", "scarcity1_hours", "scarcity2_hours", "zone_flags"}
     for z, (rz, gz) in enumerate(zip(ref["zones"], got["zones"])):
         for k in ZONE_FIELD_NAMES:
             if k in int_zone_fields:
                 if rz[k] != gz[k]:
-                    return False, float("inf"), f"zone[{z}].{k}: ref={rz[k]} got={gz[k]}"
+                    return fail(f"zone[{z}].{k}: ref={rz[k]} got={gz[k]}")
             else:
-                if not math.isfinite(gz[k]):
-                    return False, float("inf"), f"zone[{z}].{k} non-finite: {gz[k]}"
-                scale = max(1.0, abs(rz[k]))
-                err = abs(rz[k] - gz[k]) / scale
-                if err > max_err:
-                    max_err = err
-                    worst = f"zone[{z}].{k} (ref={rz[k]:.15g}, got={gz[k]:.15g})"
+                err_msg = update_scalar(f"zone[{z}].{k}", rz[k], gz[k])
+                if err_msg:
+                    return fail(err_msg)
 
     int_pair_fields = {"zone_a", "zone_b"}
     for p, (rp, gp) in enumerate(zip(ref["pairs"], got["pairs"])):
         for k in PAIR_FIELD_NAMES:
             if k in int_pair_fields:
                 if rp[k] != gp[k]:
-                    return False, float("inf"), f"pair[{p}].{k}: ref={rp[k]} got={gp[k]}"
+                    return fail(f"pair[{p}].{k}: ref={rp[k]} got={gp[k]}")
             else:
-                if not math.isfinite(gp[k]):
-                    return False, float("inf"), f"pair[{p}].{k} non-finite: {gp[k]}"
-                scale = max(1.0, abs(rp[k]))
-                err = abs(rp[k] - gp[k]) / scale
-                if err > max_err:
-                    max_err = err
-                    worst = f"pair[{p}].{k} (ref={rp[k]:.15g}, got={gp[k]:.15g})"
+                err_msg = update_scalar(f"pair[{p}].{k}", rp[k], gp[k])
+                if err_msg:
+                    return fail(err_msg)
 
     for name in ("roll168", "roll720"):
         r_arr = ref[name]
         g_arr = got[name]
         if r_arr.size == 0:
             continue
-        if not np.all(np.isfinite(g_arr)):
-            return False, float("inf"), f"{name} contains non-finite values"
-        scale = np.maximum(1.0, np.abs(r_arr))
-        rel = np.abs(r_arr - g_arr) / scale
-        idx = int(np.argmax(rel))
-        err = float(rel.flat[idx])
-        if err > max_err:
-            max_err = err
-            worst = f"{name}[{idx}] (ref={r_arr.flat[idx]:.15g}, got={g_arr.flat[idx]:.15g})"
+        if not np.all(np.isfinite(r_arr)) or not np.all(np.isfinite(g_arr)):
+            return fail(f"{name} contains non-finite values")
+        abs_diff = np.abs(r_arr - g_arr)
+        idx_a = int(np.argmax(abs_diff))
+        ae = float(abs_diff.flat[idx_a])
+        if ae > max_abs:
+            max_abs = ae
+            worst_abs = f"{name}[{idx_a}] (ref={r_arr.flat[idx_a]:.15g}, got={g_arr.flat[idx_a]:.15g})"
 
-    return max_err <= tol, max_err, worst
+        bounded = abs_diff / np.maximum(1.0, np.abs(r_arr))
+        idx_b = int(np.argmax(bounded))
+        be = float(bounded.flat[idx_b])
+        if be > max_bounded:
+            max_bounded = be
+            worst_bounded = f"{name}[{idx_b}] (ref={r_arr.flat[idx_b]:.15g}, got={g_arr.flat[idx_b]:.15g})"
+
+        nz = np.abs(r_arr) > 0.0
+        if np.any(nz):
+            true_rel = np.zeros_like(abs_diff)
+            true_rel[nz] = abs_diff[nz] / np.abs(r_arr[nz])
+            idx_r = int(np.argmax(true_rel))
+            re_val = float(true_rel.flat[idx_r])
+            if re_val > max_true_rel:
+                max_true_rel = re_val
+                worst_true_rel = f"{name}[{idx_r}] (ref={r_arr.flat[idx_r]:.15g}, got={g_arr.flat[idx_r]:.15g})"
+
+    return {
+        "pass": max_bounded <= tol,
+        "max_bounded_err": max_bounded,
+        "worst_bounded_field": worst_bounded,
+        "max_true_rel_err": max_true_rel,
+        "worst_true_rel_field": worst_true_rel,
+        "max_abs_err": max_abs,
+        "worst_abs_field": worst_abs,
+    }
+
+
+def compare_results(ref: dict, got: dict, tol: float = 1e-12) -> tuple[bool, float, str]:
+    d = compare_results_detailed(ref, got, tol=tol)
+    return d["pass"], d["max_bounded_err"], d["worst_bounded_field"]
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Independent NumPy/Pandas LMP oracle and Class-A comparator.")
+    parser = argparse.ArgumentParser(description="Independent NumPy LMP oracle and Class-A comparator.")
     parser.add_argument("input_bin", type=Path, help="Input LMP1 binary file.")
     parser.add_argument("--compare", type=Path, help="Compare an LMPO binary file against oracle.")
-    parser.add_argument("--tol", type=float, default=1e-12, help="Max relative/abs tolerance (default 1e-12).")
+    parser.add_argument("--tol", type=float, default=1e-12, help="Max bounded error tolerance (default 1e-12).")
     parser.add_argument("--summary-json", type=Path, help="Optional path to dump oracle summary JSON.")
     args = parser.parse_args()
 
@@ -443,10 +516,15 @@ def main() -> int:
 
     if args.compare:
         got = load_lmpo(args.compare)
-        ok, max_err, worst = compare_results(ref, got, tol=args.tol)
-        status = "PASS" if ok else "FAIL"
-        print(f"{status}: {args.compare.name} vs NumPy/Pandas oracle | max_err={max_err:.3e} (tol={args.tol:.0e}) | worst={worst}")
-        return 0 if ok else 1
+        d = compare_results_detailed(ref, got, tol=args.tol)
+        status = "PASS" if d["pass"] else "FAIL"
+        print(
+            f"{status}: {args.compare.name} vs NumPy oracle | "
+            f"bounded_err={d['max_bounded_err']:.3e} (tol={args.tol:.0e}) | "
+            f"true_rel_err={d['max_true_rel_err']:.3e} | "
+            f"abs_err={d['max_abs_err']:.3e} | worst={d['worst_bounded_field']}"
+        )
+        return 0 if d["pass"] else 1
 
     print(f"Oracle computed: Z={ref['n_zones']} T={ref['n_hours']} P={ref['n_pairs']} B={ref['n_boot']}")
     return 0

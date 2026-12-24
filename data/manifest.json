@@ -7,12 +7,12 @@
     {
       "relpath": "data/nyiso_2025_lmp.bin",
       "bytes": 3924544,
-      "sha256": "22f94880f5cb5448ec3b2bee12376aba8672b7ce3550e4b6eb3a01a4fe83aa78"
+      "sha256": "8048dc4952b6e62506b00ec789acec70ffcc842b6f7a703c8515466c0cec5743"
     },
     {
       "relpath": "data/nyiso_2025_meta.json",
-      "bytes": 1931,
-      "sha256": "9e7baa325c6c5961e70ab924db9c6948a8e281d4f8a06b5071f6cf55b7c92581"
+      "bytes": 2369,
+      "sha256": "18a8c1d59a6475e369eb72f253448ca0acfb7b4bbec5c1706d5b55215943575c"
     }
   ],
   "raw_sources": [

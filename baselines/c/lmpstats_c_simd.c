@@ -1,12 +1,15 @@
 /*
- * NEON-C SIMD baseline for NYISO Wholesale Electricity LMP Analytics.
+ * Matched NEON-C SIMD baseline for NYISO Wholesale Electricity LMP Analytics.
  * Compiled with: clang -O3 -std=c11 -Wall -Wextra -Werror
- * Uses explicit ARM64 NEON float64x2_t intrinsics and 4x-unrolled accumulators
- * running the EXACT same algorithm, binary contract (LMP1 -> LMPO), exit codes (0..11),
- * fd-based aliasing guard, finiteness guard, and timer boundaries as dist/lmpstats_arm64.
+ * Uses explicit ARM64 NEON float64x2_t intrinsics with matched 8-accumulator
+ * (16 doubles/iter) rolling variance unrolling, identical algorithm, binary contract
+ * (LMP1 -> LMPO), exit codes (0..11), private read() copy, fd-based aliasing guard,
+ * deferred ftruncate, output finiteness guard, pre-touched buffers, and timer
+ * boundaries as dist/lmpstats_arm64.
  */
 
 #include <arm_neon.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <math.h>
 #include <stdint.h>
@@ -20,13 +23,15 @@
 #define MAGIC_IN  0x31504D4CU /* "LMP1" */
 #define MAGIC_OUT 0x4F504D4CU /* "LMPO" */
 
-#define FLAG_ZERO_LOAD        (1ULL << 0)
-#define FLAG_NEAR_ZERO_MEAN   (1ULL << 1)
-#define FLAG_ZERO_SOLAR       (1ULL << 2)
-#define FLAG_ZERO_WIND        (1ULL << 3)
-#define FLAG_UNSTABLE_SOLAR   (1ULL << 4)
-#define FLAG_UNSTABLE_WIND    (1ULL << 5)
-#define FLAG_ZERO_VARIANCE    (1ULL << 6)
+#define FLAG_ZERO_LOAD          (1ULL << 0)
+#define FLAG_NEAR_ZERO_MEAN     (1ULL << 1)
+#define FLAG_ZERO_SOLAR         (1ULL << 2)
+#define FLAG_ZERO_WIND          (1ULL << 3)
+#define FLAG_UNSTABLE_SOLAR     (1ULL << 4)
+#define FLAG_UNSTABLE_WIND      (1ULL << 5)
+#define FLAG_ZERO_VARIANCE      (1ULL << 6)
+#define FLAG_PARTIAL_BOOT_SOLAR (1ULL << 7)
+#define FLAG_PARTIAL_BOOT_WIND  (1ULL << 8)
 
 typedef struct {
     uint32_t magic;
@@ -121,6 +126,47 @@ static int validate_finite_neon(const double *a, uint64_t n, int require_nonneg)
     return 1;
 }
 
+static int validate_outputs_neon(
+    const ZoneStats *zstats, uint64_t Z,
+    const PairStats *pstats, uint64_t P,
+    const double *roll168_all, uint64_t r168_cnt,
+    const double *roll720_all, uint64_t r720_cnt
+) {
+    for (uint64_t z = 0; z < Z; z++) {
+        if (!validate_finite_neon(&zstats[z].tw_mean, 27, 0)) return 0;
+        if (!is_finite_f64(zstats[z].total_load_mwh)) return 0;
+    }
+    for (uint64_t p = 0; p < P; p++) {
+        if (!validate_finite_neon(&pstats[p].mean_spread, 18, 0)) return 0;
+    }
+    if (!validate_finite_neon(roll168_all, r168_cnt, 0)) return 0;
+    if (!validate_finite_neon(roll720_all, r720_cnt, 0)) return 0;
+    return 1;
+}
+
+/* Returns 1 if exact n bytes read, 0 on premature EOF, -1 on I/O error. */
+static int read_exact(int fd, void *buf, size_t n) {
+    uint8_t *p = (uint8_t *)buf;
+    size_t got = 0;
+    while (got < n) {
+        ssize_t r = read(fd, p + got, n - got);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (r == 0) return 0;
+        got += (size_t)r;
+    }
+    return 1;
+}
+
+static void pretouch_pages(void *buf, size_t bytes) {
+    volatile uint8_t *p = (volatile uint8_t *)buf;
+    for (size_t off = 0; off < bytes; off += 16384) {
+        p[off] = 0;
+    }
+}
+
 static void heapsort_f64(double *a, uint64_t n) {
     if (n < 2) return;
     for (uint64_t start = n / 2; start > 0; ) {
@@ -176,6 +222,7 @@ static inline uint64_t splitmix64_next(uint64_t *state) {
     return z ^ (z >> 31);
 }
 
+/* Matched 8-accumulator (16 doubles/iter) NEON .2d centered rolling std dev */
 static void compute_rolling_std_neon(
     const double *d, const double *pref, uint64_t n_win, uint64_t W,
     double *out_traj, double *sort_buf,
@@ -199,9 +246,31 @@ static void compute_rolling_std_neon(
         float64x2_t a1 = vdupq_n_f64(0.0);
         float64x2_t a2 = vdupq_n_f64(0.0);
         float64x2_t a3 = vdupq_n_f64(0.0);
+        float64x2_t a4 = vdupq_n_f64(0.0);
+        float64x2_t a5 = vdupq_n_f64(0.0);
+        float64x2_t a6 = vdupq_n_f64(0.0);
+        float64x2_t a7 = vdupq_n_f64(0.0);
         const double *p = d + i;
         uint64_t j = 0;
-        for (; j + 8 <= W; j += 8) {
+        for (; j + 16 <= W; j += 16) {
+            float64x2_t x0 = vsubq_f64(vld1q_f64(p + j), vmu);
+            float64x2_t x1 = vsubq_f64(vld1q_f64(p + j + 2), vmu);
+            float64x2_t x2 = vsubq_f64(vld1q_f64(p + j + 4), vmu);
+            float64x2_t x3 = vsubq_f64(vld1q_f64(p + j + 6), vmu);
+            float64x2_t x4 = vsubq_f64(vld1q_f64(p + j + 8), vmu);
+            float64x2_t x5 = vsubq_f64(vld1q_f64(p + j + 10), vmu);
+            float64x2_t x6 = vsubq_f64(vld1q_f64(p + j + 12), vmu);
+            float64x2_t x7 = vsubq_f64(vld1q_f64(p + j + 14), vmu);
+            a0 = vfmaq_f64(a0, x0, x0);
+            a1 = vfmaq_f64(a1, x1, x1);
+            a2 = vfmaq_f64(a2, x2, x2);
+            a3 = vfmaq_f64(a3, x3, x3);
+            a4 = vfmaq_f64(a4, x4, x4);
+            a5 = vfmaq_f64(a5, x5, x5);
+            a6 = vfmaq_f64(a6, x6, x6);
+            a7 = vfmaq_f64(a7, x7, x7);
+        }
+        if (j + 8 <= W) {
             float64x2_t x0 = vsubq_f64(vld1q_f64(p + j), vmu);
             float64x2_t x1 = vsubq_f64(vld1q_f64(p + j + 2), vmu);
             float64x2_t x2 = vsubq_f64(vld1q_f64(p + j + 4), vmu);
@@ -210,7 +279,12 @@ static void compute_rolling_std_neon(
             a1 = vfmaq_f64(a1, x1, x1);
             a2 = vfmaq_f64(a2, x2, x2);
             a3 = vfmaq_f64(a3, x3, x3);
+            j += 8;
         }
+        a0 = vaddq_f64(a0, a4);
+        a1 = vaddq_f64(a1, a5);
+        a2 = vaddq_f64(a2, a6);
+        a3 = vaddq_f64(a3, a7);
         float64x2_t tot = vaddq_f64(vaddq_f64(a0, a1), vaddq_f64(a2, a3));
         double acc = vaddvq_f64(tot);
         for (; j < W; j++) {
@@ -221,7 +295,7 @@ static void compute_rolling_std_neon(
         out_traj[i] = sd;
         sort_buf[i] = sd;
         sum_v += sd;
-        if (i == 0 || sd > max_v) max_v = sd;
+        if (sd > max_v) max_v = sd;
     }
     heapsort_f64(sort_buf, n_win);
     *out_mean = sum_v / (double)n_win;
@@ -239,16 +313,24 @@ int main(int argc, char **argv) {
     if (in_fd < 0) return 2;
 
     struct stat in_st;
-    if (fstat(in_fd, &in_st) != 0 || in_st.st_size < (off_t)sizeof(InHeader)) {
-        close(in_fd);
+    if (fstat(in_fd, &in_st) != 0) {
+        (void)close(in_fd);
+        return 3;
+    }
+    if (!S_ISREG(in_st.st_mode)) {
+        (void)close(in_fd);
+        return 6;
+    }
+    if (in_st.st_size < (off_t)sizeof(InHeader)) {
+        (void)close(in_fd);
         return 3;
     }
 
     InHeader hdr;
-    ssize_t rd = pread(in_fd, &hdr, sizeof(hdr), 0);
-    if (rd != (ssize_t)sizeof(hdr)) {
-        close(in_fd);
-        return 3;
+    int r_hdr = read_exact(in_fd, &hdr, sizeof(hdr));
+    if (r_hdr <= 0) {
+        (void)close(in_fd);
+        return (r_hdr < 0) ? 6 : 3;
     }
 
     if (hdr.magic != MAGIC_IN || hdr.version != 1 || hdr.flags != 0 ||
@@ -259,7 +341,7 @@ int main(int argc, char **argv) {
         !is_finite_f64(hdr.scarcity_t1) || !is_finite_f64(hdr.scarcity_t2) ||
         !is_finite_f64(hdr.cap_eps) || hdr.cap_eps <= 0.0 ||
         hdr.scarcity_t1 > hdr.scarcity_t2) {
-        close(in_fd);
+        (void)close(in_fd);
         return 4;
     }
 
@@ -270,17 +352,36 @@ int main(int argc, char **argv) {
     uint64_t ZT = Z * T;
     uint64_t expected_in = 64ULL + (5ULL * ZT + T) * 8ULL;
     if ((uint64_t)in_st.st_size != expected_in) {
-        close(in_fd);
+        (void)close(in_fd);
         return 5;
     }
 
-    void *in_map = mmap(NULL, (size_t)expected_in, PROT_READ, MAP_PRIVATE, in_fd, 0);
-    if (in_map == MAP_FAILED) {
-        close(in_fd);
+    /* Private anonymous copy via read() loop: eliminates TOCTOU mutation & SIGBUS */
+    size_t in_alloc = (size_t)((expected_in + 16383ULL) & ~16383ULL);
+    void *in_buf = mmap(NULL, in_alloc, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (in_buf == MAP_FAILED) {
+        (void)close(in_fd);
         return 6;
     }
+    memcpy(in_buf, &hdr, sizeof(hdr));
+    int r_pay = read_exact(in_fd, (uint8_t *)in_buf + 64, (size_t)(expected_in - 64));
+    if (r_pay <= 0) {
+        (void)munmap(in_buf, in_alloc);
+        (void)close(in_fd);
+        return (r_pay < 0) ? 6 : 5;
+    }
+    uint8_t extra_b = 0;
+    ssize_t r_extra;
+    do {
+        r_extra = read(in_fd, &extra_b, 1);
+    } while (r_extra < 0 && errno == EINTR);
+    if (r_extra != 0) {
+        (void)munmap(in_buf, in_alloc);
+        (void)close(in_fd);
+        return (r_extra > 0) ? 5 : 6;
+    }
 
-    const double *payload = (const double *)((const uint8_t *)in_map + 64);
+    const double *payload = (const double *)((const uint8_t *)in_buf + 64);
     const double *lbmp = payload;
     const double *mcl = payload + ZT;
     const double *cong = payload + 2 * ZT;
@@ -290,24 +391,34 @@ int main(int argc, char **argv) {
 
     if (!validate_finite_neon(payload, 3 * ZT, 0) ||
         !validate_finite_neon(payload + 3 * ZT, 2 * ZT + T, 1)) {
-        munmap(in_map, (size_t)expected_in);
-        close(in_fd);
+        (void)munmap(in_buf, in_alloc);
+        (void)close(in_fd);
         return 7;
     }
 
     int out_fd = open(argv[2], O_RDWR | O_CREAT, 0644);
     if (out_fd < 0) {
-        munmap(in_map, (size_t)expected_in);
-        close(in_fd);
+        (void)munmap(in_buf, in_alloc);
+        (void)close(in_fd);
         return 8;
     }
     struct stat out_st;
     if (fstat(out_fd, &out_st) != 0 ||
         (in_st.st_dev == out_st.st_dev && in_st.st_ino == out_st.st_ino)) {
-        close(out_fd);
-        munmap(in_map, (size_t)expected_in);
-        close(in_fd);
+        (void)close(out_fd);
+        (void)munmap(in_buf, in_alloc);
+        (void)close(in_fd);
         return 9;
+    }
+    if (close(in_fd) != 0) {
+        (void)close(out_fd);
+        (void)munmap(in_buf, in_alloc);
+        return 10;
+    }
+    if (!S_ISREG(out_st.st_mode)) {
+        (void)close(out_fd);
+        (void)munmap(in_buf, in_alloc);
+        return 10;
     }
 
     uint64_t P = Z * (Z - 1) / 2;
@@ -315,18 +426,12 @@ int main(int argc, char **argv) {
     uint64_t r720_len = (T >= 720) ? (T - 720 + 1) : 0;
     uint64_t out_bytes = sizeof(OutHeader) + Z * sizeof(ZoneStats) + P * sizeof(PairStats)
                          + P * (r168_len + r720_len) * sizeof(double);
+    size_t out_alloc = (size_t)((out_bytes + 16383ULL) & ~16383ULL);
 
-    if (ftruncate(out_fd, (off_t)out_bytes) != 0) {
-        close(out_fd);
-        munmap(in_map, (size_t)expected_in);
-        close(in_fd);
-        return 10;
-    }
-    void *out_map = mmap(NULL, (size_t)out_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, out_fd, 0);
-    if (out_map == MAP_FAILED) {
-        close(out_fd);
-        munmap(in_map, (size_t)expected_in);
-        close(in_fd);
+    void *out_stage = mmap(NULL, out_alloc, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (out_stage == MAP_FAILED) {
+        (void)close(out_fd);
+        (void)munmap(in_buf, in_alloc);
         return 10;
     }
 
@@ -336,16 +441,19 @@ int main(int argc, char **argv) {
     if (B > sort_cap) sort_cap = B;
     if (sort_cap < 16) sort_cap = 16;
 
-    uint64_t scratch_elems = sort_cap + T + (T + 1) + 4 * Z * M + M + K + 3 * Z * B + 64;
+    uint64_t scratch_elems = sort_cap + T + (T + 1) + 4 * Z * M + M + K + 3 * Z * B + 2 * Z + 64;
     size_t scratch_bytes = (size_t)((scratch_elems * 8ULL + 16383ULL) & ~16383ULL);
     void *scratch = mmap(NULL, scratch_bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (scratch == MAP_FAILED) {
-        munmap(out_map, (size_t)out_bytes);
-        close(out_fd);
-        munmap(in_map, (size_t)expected_in);
-        close(in_fd);
-        return 11;
+        (void)munmap(out_stage, out_alloc);
+        (void)close(out_fd);
+        (void)munmap(in_buf, in_alloc);
+        return 10;
     }
+
+    /* Pre-touch scratch & staging pages identically before compute timer */
+    pretouch_pages(out_stage, out_alloc);
+    pretouch_pages(scratch, scratch_bytes);
 
     double *ptr = (double *)scratch;
     double *sort_buf = ptr; ptr += sort_cap;
@@ -360,12 +468,18 @@ int main(int argc, char **argv) {
     double *boot_mean_P = ptr; ptr += Z * B;
     double *boot_solar_cr = ptr; ptr += Z * B;
     double *boot_wind_cr = ptr; ptr += Z * B;
+    uint64_t *valid_s_cnt = (uint64_t *)ptr; ptr += Z;
+    uint64_t *valid_w_cnt = (uint64_t *)ptr; ptr += Z;
 
-    OutHeader *oh = (OutHeader *)out_map;
-    ZoneStats *zstats = (ZoneStats *)((uint8_t *)out_map + sizeof(OutHeader));
+    OutHeader *oh = (OutHeader *)out_stage;
+    ZoneStats *zstats = (ZoneStats *)((uint8_t *)out_stage + sizeof(OutHeader));
     PairStats *pstats = (PairStats *)((uint8_t *)zstats + Z * sizeof(ZoneStats));
     double *roll168_all = (double *)((uint8_t *)pstats + P * sizeof(PairStats));
     double *roll720_all = roll168_all + P * r168_len;
+
+    /* Precompute reciprocals identically before compute timer in all 3 binaries */
+    double inv_T = 1.0 / (double)T;
+    double inv_Tm1 = 1.0 / (double)(T - 1);
 
     uint64_t t_comp_start = read_cntvct();
 
@@ -375,8 +489,6 @@ int main(int argc, char **argv) {
     double sum_W = vaddvq_f64(vsum_w);
     for (; tw < T; tw++) sum_W += wind_mw[tw];
 
-    double inv_T = 1.0 / (double)T;
-    double inv_Tm1 = 1.0 / (double)(T - 1);
     float64x2_t vzero = vdupq_n_f64(0.0);
     float64x2_t vt1 = vdupq_n_f64(hdr.scarcity_t1);
     float64x2_t vt2 = vdupq_n_f64(hdr.scarcity_t2);
@@ -453,7 +565,7 @@ int main(int argc, char **argv) {
             if (pv > hdr.scarcity_t2) sc2_h++;
         }
 
-        double tw_mean = sum_P * inv_T;
+        double tw_mean = sum_P / (double)T;
         uint64_t zflags = 0;
         double lw_mean = 0.0;
         if (sum_Q > 0.0) lw_mean = sum_QP / sum_Q;
@@ -554,6 +666,10 @@ int main(int argc, char **argv) {
     }
 
     if (B > 0) {
+        for (uint64_t z = 0; z < Z; z++) {
+            valid_s_cnt[z] = 0;
+            valid_w_cnt[z] = 0;
+        }
         pref_buf[0] = 0.0;
         for (uint64_t t = 0; t < T; t++) pref_buf[t + 1] = pref_buf[t] + wind_mw[t];
         uint64_t h = 0;
@@ -615,26 +731,43 @@ int main(int argc, char **argv) {
                 }
                 double mp_b = sp_b * inv_KL;
                 boot_mean_P[z * B + b] = mp_b;
-                double scr = 0.0, wcr = 0.0;
                 if (fabs(mp_b) >= hdr.cap_eps) {
-                    if (ss_b > 0.0) scr = (ssp_b / ss_b) / mp_b;
-                    if (sw_b > 0.0) wcr = (swp_b / sw_b) / mp_b;
+                    if (ss_b > 0.0) {
+                        boot_solar_cr[z * B + valid_s_cnt[z]++] = (ssp_b / ss_b) / mp_b;
+                    }
+                    if (sw_b > 0.0) {
+                        boot_wind_cr[z * B + valid_w_cnt[z]++] = (swp_b / sw_b) / mp_b;
+                    }
                 }
-                boot_solar_cr[z * B + b] = scr;
-                boot_wind_cr[z * B + b] = wcr;
             }
         }
 
         for (uint64_t z = 0; z < Z; z++) {
-            memcpy(sort_buf, boot_solar_cr + z * B, B * sizeof(double));
-            heapsort_f64(sort_buf, B);
-            zstats[z].solar_cr_ci_lo = quantile_sorted(sort_buf, B, 0.025);
-            zstats[z].solar_cr_ci_hi = quantile_sorted(sort_buf, B, 0.975);
+            uint64_t ns = valid_s_cnt[z];
+            if (ns > 0) {
+                memcpy(sort_buf, boot_solar_cr + z * B, ns * sizeof(double));
+                heapsort_f64(sort_buf, ns);
+                zstats[z].solar_cr_ci_lo = quantile_sorted(sort_buf, ns, 0.025);
+                zstats[z].solar_cr_ci_hi = quantile_sorted(sort_buf, ns, 0.975);
+                if (ns < B) zstats[z].zone_flags |= FLAG_PARTIAL_BOOT_SOLAR;
+            } else {
+                zstats[z].solar_cr_ci_lo = 0.0;
+                zstats[z].solar_cr_ci_hi = 0.0;
+                zstats[z].zone_flags |= FLAG_UNSTABLE_SOLAR;
+            }
 
-            memcpy(sort_buf, boot_wind_cr + z * B, B * sizeof(double));
-            heapsort_f64(sort_buf, B);
-            zstats[z].wind_cr_ci_lo = quantile_sorted(sort_buf, B, 0.025);
-            zstats[z].wind_cr_ci_hi = quantile_sorted(sort_buf, B, 0.975);
+            uint64_t nw = valid_w_cnt[z];
+            if (nw > 0) {
+                memcpy(sort_buf, boot_wind_cr + z * B, nw * sizeof(double));
+                heapsort_f64(sort_buf, nw);
+                zstats[z].wind_cr_ci_lo = quantile_sorted(sort_buf, nw, 0.025);
+                zstats[z].wind_cr_ci_hi = quantile_sorted(sort_buf, nw, 0.975);
+                if (nw < B) zstats[z].zone_flags |= FLAG_PARTIAL_BOOT_WIND;
+            } else {
+                zstats[z].wind_cr_ci_lo = 0.0;
+                zstats[z].wind_cr_ci_hi = 0.0;
+                zstats[z].zone_flags |= FLAG_UNSTABLE_WIND;
+            }
         }
     }
 
@@ -760,7 +893,31 @@ int main(int argc, char **argv) {
     }
 
     uint64_t t_comp_end = read_cntvct();
-    uint64_t t_total_end = read_cntvct();
+
+    /* Post-compute IEEE-754 0x7FF output finiteness guard BEFORE touching out_fd */
+    if (!validate_outputs_neon(zstats, Z, pstats, P, roll168_all, P * r168_len, roll720_all, P * r720_len)) {
+        (void)munmap(scratch, scratch_bytes);
+        (void)munmap(out_stage, out_alloc);
+        (void)close(out_fd);
+        (void)munmap(in_buf, in_alloc);
+        return 11;
+    }
+
+    if (ftruncate(out_fd, (off_t)out_bytes) != 0) {
+        (void)munmap(scratch, scratch_bytes);
+        (void)munmap(out_stage, out_alloc);
+        (void)close(out_fd);
+        (void)munmap(in_buf, in_alloc);
+        return 10;
+    }
+    void *out_map = mmap(NULL, (size_t)out_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, out_fd, 0);
+    if (out_map == MAP_FAILED) {
+        (void)munmap(scratch, scratch_bytes);
+        (void)munmap(out_stage, out_alloc);
+        (void)close(out_fd);
+        (void)munmap(in_buf, in_alloc);
+        return 10;
+    }
 
     oh->magic = MAGIC_OUT;
     oh->version = 1;
@@ -772,13 +929,17 @@ int main(int argc, char **argv) {
     oh->roll720_len = (uint32_t)r720_len;
     oh->cntfrq_el0 = freq;
     oh->compute_ticks = t_comp_end - t_comp_start;
-    oh->total_ticks = t_total_end - t_total_start;
-    oh->kernel_flags = 1ULL; /* NEON-C */
+    oh->kernel_flags = 1ULL; /* Matched 8-acc NEON-C */
 
-    munmap(scratch, scratch_bytes);
-    munmap(out_map, (size_t)out_bytes);
-    close(out_fd);
-    munmap(in_map, (size_t)expected_in);
-    close(in_fd);
-    return 0;
+    memcpy(out_map, out_stage, (size_t)out_bytes);
+    uint64_t t_total_end = read_cntvct();
+    ((OutHeader *)out_map)->total_ticks = t_total_end - t_total_start;
+
+    int rc_clean = 0;
+    if (munmap(scratch, scratch_bytes) != 0) rc_clean = 10;
+    if (munmap(out_stage, out_alloc) != 0) rc_clean = 10;
+    if (munmap(out_map, (size_t)out_bytes) != 0) rc_clean = 10;
+    if (close(out_fd) != 0) rc_clean = 10;
+    if (munmap(in_buf, in_alloc) != 0) rc_clean = 10;
+    return rc_clean;
 }
