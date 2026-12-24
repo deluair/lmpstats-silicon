@@ -1,0 +1,96 @@
+{
+  "dataset": "NYISO 2025 Day-Ahead Zonal LBMP + Integrated Load + BTM Solar Estimated Actuals + RT Wind",
+  "year": 2025,
+  "n_zones": 11,
+  "n_hours": 8760,
+  "utc_start": "2025-01-01T05:00:00+00:00",
+  "utc_end": "2026-01-01T04:00:00+00:00",
+  "dst": {
+    "spring_forward_2025_03_09_hours": 23,
+    "fall_back_2025_11_02_hours": 25,
+    "total_hours": 8760
+  },
+  "zones": [
+    {
+      "letter": "A",
+      "name": "WEST",
+      "ptid": 61752,
+      "index": 0
+    },
+    {
+      "letter": "B",
+      "name": "GENESE",
+      "ptid": 61753,
+      "index": 1
+    },
+    {
+      "letter": "C",
+      "name": "CENTRL",
+      "ptid": 61754,
+      "index": 2
+    },
+    {
+      "letter": "D",
+      "name": "NORTH",
+      "ptid": 61755,
+      "index": 3
+    },
+    {
+      "letter": "E",
+      "name": "MHK VL",
+      "ptid": 61756,
+      "index": 4
+    },
+    {
+      "letter": "F",
+      "name": "CAPITL",
+      "ptid": 61757,
+      "index": 5
+    },
+    {
+      "letter": "G",
+      "name": "HUD VL",
+      "ptid": 61758,
+      "index": 6
+    },
+    {
+      "letter": "H",
+      "name": "MILLWD",
+      "ptid": 61759,
+      "index": 7
+    },
+    {
+      "letter": "I",
+      "name": "DUNWOD",
+      "ptid": 61760,
+      "index": 8
+    },
+    {
+      "letter": "J",
+      "name": "N.Y.C.",
+      "ptid": 61761,
+      "index": 9
+    },
+    {
+      "letter": "K",
+      "name": "LONGIL",
+      "ptid": 61762,
+      "index": 10
+    }
+  ],
+  "sign_convention": "NYISO LBMP = Energy + Marginal_Cost_Losses - Marginal_Cost_Congestion; binary stores Congestion = -MCC_nyiso so LBMP = Energy + Losses + Congestion",
+  "imputation_counts": {
+    "damlbmp": 0,
+    "palIntegrated_zone_hours": 0,
+    "btmactualforecast_zone_hours": 66,
+    "rtfuelmix_wind_hours": 0
+  },
+  "defaults": {
+    "n_boot": 1000,
+    "block_len": 24,
+    "seed": "0x20251150c0ffee01",
+    "scarcity_t1": 100.0,
+    "scarcity_t2": 250.0,
+    "cap_eps": 1.0
+  }
+}

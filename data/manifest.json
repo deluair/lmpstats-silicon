@@ -1,0 +1,404 @@
+{
+  "schema_version": 1,
+  "year": 2025,
+  "source_authority": "New York Independent System Operator (NYISO) MIS Public CSV Archives",
+  "source_base_url": "https://mis.nyiso.com/public/csv/",
+  "derived_files": [
+    {
+      "relpath": "data/nyiso_2025_lmp.bin",
+      "bytes": 3924544,
+      "sha256": "22f94880f5cb5448ec3b2bee12376aba8672b7ce3550e4b6eb3a01a4fe83aa78"
+    },
+    {
+      "relpath": "data/nyiso_2025_meta.json",
+      "bytes": 1931,
+      "sha256": "9e7baa325c6c5961e70ab924db9c6948a8e281d4f8a06b5071f6cf55b7c92581"
+    }
+  ],
+  "raw_sources": [
+    {
+      "feed": "damlbmp",
+      "month": "202501",
+      "relpath": "data/raw/damlbmp/20250101damlbmp_zone_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/damlbmp/20250101damlbmp_zone_csv.zip",
+      "bytes": 132068,
+      "sha256": "dd0de661a2eb63ee43c9e9ffa9cb4e73409e345b5751b5e5eb39e1f15897a1ca"
+    },
+    {
+      "feed": "damlbmp",
+      "month": "202502",
+      "relpath": "data/raw/damlbmp/20250201damlbmp_zone_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/damlbmp/20250201damlbmp_zone_csv.zip",
+      "bytes": 114140,
+      "sha256": "52e0e2e4e69cbe6128886406cc0c4413f0c573453d0ad3afaa13e71ab493131a"
+    },
+    {
+      "feed": "damlbmp",
+      "month": "202503",
+      "relpath": "data/raw/damlbmp/20250301damlbmp_zone_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/damlbmp/20250301damlbmp_zone_csv.zip",
+      "bytes": 113173,
+      "sha256": "b9a2c9e74f2916c16919ba3b2d880667c02b017b085b5813dbdeb1c556222044"
+    },
+    {
+      "feed": "damlbmp",
+      "month": "202504",
+      "relpath": "data/raw/damlbmp/20250401damlbmp_zone_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/damlbmp/20250401damlbmp_zone_csv.zip",
+      "bytes": 109549,
+      "sha256": "f8d7d67d364f9eefd306d4b509d8ea3a0e68b95ea926fb779ef592304ac810bc"
+    },
+    {
+      "feed": "damlbmp",
+      "month": "202505",
+      "relpath": "data/raw/damlbmp/20250501damlbmp_zone_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/damlbmp/20250501damlbmp_zone_csv.zip",
+      "bytes": 113923,
+      "sha256": "9cb2e545d4219947619ef68813b84a25bd48e7cb51fafe7b4a9769b46a4791ff"
+    },
+    {
+      "feed": "damlbmp",
+      "month": "202506",
+      "relpath": "data/raw/damlbmp/20250601damlbmp_zone_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/damlbmp/20250601damlbmp_zone_csv.zip",
+      "bytes": 109288,
+      "sha256": "d61ac54ab24e2ab72bb2261243febf9d1ced25d19dd5965500333eef9b042b13"
+    },
+    {
+      "feed": "damlbmp",
+      "month": "202507",
+      "relpath": "data/raw/damlbmp/20250701damlbmp_zone_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/damlbmp/20250701damlbmp_zone_csv.zip",
+      "bytes": 115561,
+      "sha256": "7d1ab5b53bbf60fda665e291411aacd5eb69cdbe92353ffb6475cf0d75eff8fe"
+    },
+    {
+      "feed": "damlbmp",
+      "month": "202508",
+      "relpath": "data/raw/damlbmp/20250801damlbmp_zone_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/damlbmp/20250801damlbmp_zone_csv.zip",
+      "bytes": 108509,
+      "sha256": "0428dcfeeb1507c54a894ad3296a1dce7eb646c211444809e27479fc1082e337"
+    },
+    {
+      "feed": "damlbmp",
+      "month": "202509",
+      "relpath": "data/raw/damlbmp/20250901damlbmp_zone_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/damlbmp/20250901damlbmp_zone_csv.zip",
+      "bytes": 113255,
+      "sha256": "5fcaf4eccb54522abae69b9e21d53cefa6e04d5fd81e1e9d974a3555017862d8"
+    },
+    {
+      "feed": "damlbmp",
+      "month": "202510",
+      "relpath": "data/raw/damlbmp/20251001damlbmp_zone_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/damlbmp/20251001damlbmp_zone_csv.zip",
+      "bytes": 111125,
+      "sha256": "d328abff79d49ddf0300b31102a54ac8188e387f28423b9add78aadb08db9cde"
+    },
+    {
+      "feed": "damlbmp",
+      "month": "202511",
+      "relpath": "data/raw/damlbmp/20251101damlbmp_zone_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/damlbmp/20251101damlbmp_zone_csv.zip",
+      "bytes": 108869,
+      "sha256": "a7761c608e37da08982b9514929726318f46faf3ec4920933dabbb9476ce8698"
+    },
+    {
+      "feed": "damlbmp",
+      "month": "202512",
+      "relpath": "data/raw/damlbmp/20251201damlbmp_zone_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/damlbmp/20251201damlbmp_zone_csv.zip",
+      "bytes": 122191,
+      "sha256": "c4ea75c17f000ffa0a03196ebc7ed83cb3870c2b0c6e82c749ade312902a9cb9"
+    },
+    {
+      "feed": "palIntegrated",
+      "month": "202501",
+      "relpath": "data/raw/palIntegrated/20250101palIntegrated_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/palIntegrated/20250101palIntegrated_csv.zip",
+      "bytes": 78666,
+      "sha256": "f77f56ccb24a2395ddf9bc967b5ab372380a1791448ba228d95cfe1a0a43e28e"
+    },
+    {
+      "feed": "palIntegrated",
+      "month": "202502",
+      "relpath": "data/raw/palIntegrated/20250201palIntegrated_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/palIntegrated/20250201palIntegrated_csv.zip",
+      "bytes": 70923,
+      "sha256": "b6fcf723f9159af401d0550cfa0fc288c5c6aed628e67df35ae9a2a0098c961c"
+    },
+    {
+      "feed": "palIntegrated",
+      "month": "202503",
+      "relpath": "data/raw/palIntegrated/20250301palIntegrated_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/palIntegrated/20250301palIntegrated_csv.zip",
+      "bytes": 78488,
+      "sha256": "5ae47488aa8ec2f57cc47e1392ceaba84c93173065ee9e00073744848383bb86"
+    },
+    {
+      "feed": "palIntegrated",
+      "month": "202504",
+      "relpath": "data/raw/palIntegrated/20250401palIntegrated_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/palIntegrated/20250401palIntegrated_csv.zip",
+      "bytes": 75897,
+      "sha256": "e774bcfdf7980eed343f4746285732fb8eaf7bc6b93811559ff144aa38903ec6"
+    },
+    {
+      "feed": "palIntegrated",
+      "month": "202505",
+      "relpath": "data/raw/palIntegrated/20250501palIntegrated_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/palIntegrated/20250501palIntegrated_csv.zip",
+      "bytes": 78326,
+      "sha256": "1fa73bc79a59b3c75a847d2d8feb2f8155cf71287d9c8aeeae17f9484bb2f870"
+    },
+    {
+      "feed": "palIntegrated",
+      "month": "202506",
+      "relpath": "data/raw/palIntegrated/20250601palIntegrated_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/palIntegrated/20250601palIntegrated_csv.zip",
+      "bytes": 76689,
+      "sha256": "9e190bea8c17ab5c6eaef1d013bf8b8c36b91eed1bf427d78cfbb16ce6cf10c2"
+    },
+    {
+      "feed": "palIntegrated",
+      "month": "202507",
+      "relpath": "data/raw/palIntegrated/20250701palIntegrated_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/palIntegrated/20250701palIntegrated_csv.zip",
+      "bytes": 79988,
+      "sha256": "e76ec9ebb38365b03f8bc52077e9be683bffcf13ea93817ce1a39ba2e0de8cfb"
+    },
+    {
+      "feed": "palIntegrated",
+      "month": "202508",
+      "relpath": "data/raw/palIntegrated/20250801palIntegrated_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/palIntegrated/20250801palIntegrated_csv.zip",
+      "bytes": 79458,
+      "sha256": "501ef760e3c550ce61bfcbe9b5e7b83babc4841796a80f14f8b692c7461fbc0a"
+    },
+    {
+      "feed": "palIntegrated",
+      "month": "202509",
+      "relpath": "data/raw/palIntegrated/20250901palIntegrated_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/palIntegrated/20250901palIntegrated_csv.zip",
+      "bytes": 76541,
+      "sha256": "c9502fdf1c50f555d4f0c2a0748aed62c329646082eab636916181efebba5143"
+    },
+    {
+      "feed": "palIntegrated",
+      "month": "202510",
+      "relpath": "data/raw/palIntegrated/20251001palIntegrated_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/palIntegrated/20251001palIntegrated_csv.zip",
+      "bytes": 78807,
+      "sha256": "46a5aa0d767c7d47e6b0c5350aeb13e63d346ed08b267922259348ceee916b7e"
+    },
+    {
+      "feed": "palIntegrated",
+      "month": "202511",
+      "relpath": "data/raw/palIntegrated/20251101palIntegrated_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/palIntegrated/20251101palIntegrated_csv.zip",
+      "bytes": 76213,
+      "sha256": "ff495b34a7fc0e61d338e91668485db6e66e72659e35369e8e7498cb8d2d2958"
+    },
+    {
+      "feed": "palIntegrated",
+      "month": "202512",
+      "relpath": "data/raw/palIntegrated/20251201palIntegrated_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/palIntegrated/20251201palIntegrated_csv.zip",
+      "bytes": 78756,
+      "sha256": "6642fcf115102053e9bcdb5b25fed6affcafc8aedf4aabdf4439e7a8f1ce9e51"
+    },
+    {
+      "feed": "btmactualforecast",
+      "month": "202501",
+      "relpath": "data/raw/btmactualforecast/20250101BTMEstimatedActual_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/btmactualforecast/20250101BTMEstimatedActual_csv.zip",
+      "bytes": 48878,
+      "sha256": "4930482570939f74a7a6bedb9c57f11dce70aeafb5780fa83674d3acd8c019cf"
+    },
+    {
+      "feed": "btmactualforecast",
+      "month": "202502",
+      "relpath": "data/raw/btmactualforecast/20250201BTMEstimatedActual_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/btmactualforecast/20250201BTMEstimatedActual_csv.zip",
+      "bytes": 45965,
+      "sha256": "105571b4c0520d1a7edfd624d8d3fbff9c666c1970b6ec6278ec8fc82600feea"
+    },
+    {
+      "feed": "btmactualforecast",
+      "month": "202503",
+      "relpath": "data/raw/btmactualforecast/20250301BTMEstimatedActual_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/btmactualforecast/20250301BTMEstimatedActual_csv.zip",
+      "bytes": 53140,
+      "sha256": "217017f5d23f994942a168d359f1ee0ae113f4d22e4ce033026388a764bdd09f"
+    },
+    {
+      "feed": "btmactualforecast",
+      "month": "202504",
+      "relpath": "data/raw/btmactualforecast/20250401BTMEstimatedActual_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/btmactualforecast/20250401BTMEstimatedActual_csv.zip",
+      "bytes": 53093,
+      "sha256": "91b1b1af068dd76dfcf01c513ec594c8208d84b18b9826e01fd4cbef485242ea"
+    },
+    {
+      "feed": "btmactualforecast",
+      "month": "202505",
+      "relpath": "data/raw/btmactualforecast/20250501BTMEstimatedActual_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/btmactualforecast/20250501BTMEstimatedActual_csv.zip",
+      "bytes": 55967,
+      "sha256": "1a1a5c31f76afae674bc839bef38ec56dfaddb43d9cd05b9f363ceb1b54c074a"
+    },
+    {
+      "feed": "btmactualforecast",
+      "month": "202506",
+      "relpath": "data/raw/btmactualforecast/20250601BTMEstimatedActual_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/btmactualforecast/20250601BTMEstimatedActual_csv.zip",
+      "bytes": 55513,
+      "sha256": "5bcb7eba29cf770ddfc0e562a1a2a33bcd3306c1592598bc5ba2bb6579b5d619"
+    },
+    {
+      "feed": "btmactualforecast",
+      "month": "202507",
+      "relpath": "data/raw/btmactualforecast/20250701BTMEstimatedActual_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/btmactualforecast/20250701BTMEstimatedActual_csv.zip",
+      "bytes": 57627,
+      "sha256": "37514974435d26907b0928a7fb82b6440cc7ee0ed2ae10c42dd633130f34c10f"
+    },
+    {
+      "feed": "btmactualforecast",
+      "month": "202508",
+      "relpath": "data/raw/btmactualforecast/20250801BTMEstimatedActual_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/btmactualforecast/20250801BTMEstimatedActual_csv.zip",
+      "bytes": 55735,
+      "sha256": "4a15809f7771edcfc3bb4b938e4fcaac47087a6dded52f9518b8d4598f0d4f3e"
+    },
+    {
+      "feed": "btmactualforecast",
+      "month": "202509",
+      "relpath": "data/raw/btmactualforecast/20250901BTMEstimatedActual_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/btmactualforecast/20250901BTMEstimatedActual_csv.zip",
+      "bytes": 52479,
+      "sha256": "0087bc3c24f418a0a181586754307d2fc6d1dc2d1170b837871bb2de6b81197b"
+    },
+    {
+      "feed": "btmactualforecast",
+      "month": "202510",
+      "relpath": "data/raw/btmactualforecast/20251001BTMEstimatedActual_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/btmactualforecast/20251001BTMEstimatedActual_csv.zip",
+      "bytes": 51894,
+      "sha256": "ac533451455cdd678b34120ab5ef39afbc38666a36bfe82ec8f762dc9a5f19c2"
+    },
+    {
+      "feed": "btmactualforecast",
+      "month": "202511",
+      "relpath": "data/raw/btmactualforecast/20251101BTMEstimatedActual_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/btmactualforecast/20251101BTMEstimatedActual_csv.zip",
+      "bytes": 48297,
+      "sha256": "1a7bee39661509ecdfa3db7901a0ed89417dae7313e2a80c15108bdb3d97c046"
+    },
+    {
+      "feed": "btmactualforecast",
+      "month": "202512",
+      "relpath": "data/raw/btmactualforecast/20251201BTMEstimatedActual_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/btmactualforecast/20251201BTMEstimatedActual_csv.zip",
+      "bytes": 48225,
+      "sha256": "d0d20d653733f1721c3e3b50c3e86d5c8892c5dd4a5fbf97121fbce16650814e"
+    },
+    {
+      "feed": "rtfuelmix",
+      "month": "202501",
+      "relpath": "data/raw/rtfuelmix/20250101rtfuelmix_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/rtfuelmix/20250101rtfuelmix_csv.zip",
+      "bytes": 313927,
+      "sha256": "fb509edf63a7f087e90c97b7ab2a169dd037de10a2eaa80caf343cd4a9a1a177"
+    },
+    {
+      "feed": "rtfuelmix",
+      "month": "202502",
+      "relpath": "data/raw/rtfuelmix/20250201rtfuelmix_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/rtfuelmix/20250201rtfuelmix_csv.zip",
+      "bytes": 280426,
+      "sha256": "402c48d4369c669da5fb7855549b770e4ca02b659e71896488481fd0393b24f3"
+    },
+    {
+      "feed": "rtfuelmix",
+      "month": "202503",
+      "relpath": "data/raw/rtfuelmix/20250301rtfuelmix_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/rtfuelmix/20250301rtfuelmix_csv.zip",
+      "bytes": 307240,
+      "sha256": "6396e38d999618b43108a1a8ca0c005a655bb12058ebc50a0f7206cf3e6b377e"
+    },
+    {
+      "feed": "rtfuelmix",
+      "month": "202504",
+      "relpath": "data/raw/rtfuelmix/20250401rtfuelmix_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/rtfuelmix/20250401rtfuelmix_csv.zip",
+      "bytes": 299267,
+      "sha256": "73346451b80bc7bffe5ceb3369b8c74f60d71b62ac8044d980c8c3c226cb6e71"
+    },
+    {
+      "feed": "rtfuelmix",
+      "month": "202505",
+      "relpath": "data/raw/rtfuelmix/20250501rtfuelmix_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/rtfuelmix/20250501rtfuelmix_csv.zip",
+      "bytes": 305461,
+      "sha256": "7b68afd379ef84fa1f52a3771a5299395086f43826f25e98c1b663531972e687"
+    },
+    {
+      "feed": "rtfuelmix",
+      "month": "202506",
+      "relpath": "data/raw/rtfuelmix/20250601rtfuelmix_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/rtfuelmix/20250601rtfuelmix_csv.zip",
+      "bytes": 303034,
+      "sha256": "9c703755347fdf8e5eb5abecddab287931509ff8bbcbea309399f6ad6624019f"
+    },
+    {
+      "feed": "rtfuelmix",
+      "month": "202507",
+      "relpath": "data/raw/rtfuelmix/20250701rtfuelmix_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/rtfuelmix/20250701rtfuelmix_csv.zip",
+      "bytes": 319474,
+      "sha256": "f289071cbc01b883bf072e1e7c0dc9c8ee01e5c6d82ac5bda7104741e71ff3da"
+    },
+    {
+      "feed": "rtfuelmix",
+      "month": "202508",
+      "relpath": "data/raw/rtfuelmix/20250801rtfuelmix_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/rtfuelmix/20250801rtfuelmix_csv.zip",
+      "bytes": 310401,
+      "sha256": "8afa630023f7fc65b4bc0d2c03e0d40faecf847f39aca1a9752dec7c9d01da91"
+    },
+    {
+      "feed": "rtfuelmix",
+      "month": "202509",
+      "relpath": "data/raw/rtfuelmix/20250901rtfuelmix_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/rtfuelmix/20250901rtfuelmix_csv.zip",
+      "bytes": 299696,
+      "sha256": "40fc36629af697f656c7cdb3fb109e60e139fab4ac0a1c8dd2e18afd52713e97"
+    },
+    {
+      "feed": "rtfuelmix",
+      "month": "202510",
+      "relpath": "data/raw/rtfuelmix/20251001rtfuelmix_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/rtfuelmix/20251001rtfuelmix_csv.zip",
+      "bytes": 311568,
+      "sha256": "62fd75e6d1fb5878faa112b8181c1e3aefe025fb38a811ecf60a5b0881b02612"
+    },
+    {
+      "feed": "rtfuelmix",
+      "month": "202511",
+      "relpath": "data/raw/rtfuelmix/20251101rtfuelmix_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/rtfuelmix/20251101rtfuelmix_csv.zip",
+      "bytes": 296113,
+      "sha256": "6f19f099af32fe98b7508d10935a510d56a96dd6a313c5c26e4bba84e549b89b"
+    },
+    {
+      "feed": "rtfuelmix",
+      "month": "202512",
+      "relpath": "data/raw/rtfuelmix/20251201rtfuelmix_csv.zip",
+      "url": "https://mis.nyiso.com/public/csv/rtfuelmix/20251201rtfuelmix_csv.zip",
+      "bytes": 309263,
+      "sha256": "5100eca99f7083f304d5fa4bd0e3c9a81a6ceb90059ba2c25d5e6260ab76f88d"
+    }
+  ]
+}

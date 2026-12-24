@@ -1,0 +1,13 @@
+# Raw downloaded NYISO monthly ZIP archives (SHA-256 pinned in data/manifest.json; fetched on demand via --download)
+data/raw/
+
+# Compiled C baseline binaries (rebuilt deterministically by scripts/verify.sh)
+baselines/c/lmpstats_c
+baselines/c/lmpstats_c_simd
+
+# Python & OS caches
+__pycache__/
+*.py[cod]
+.DS_Store
+*.tmp
+*.lmpo
