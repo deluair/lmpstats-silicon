@@ -103,7 +103,7 @@ static inline int is_finite_f64(double x) {
     return (bits & 0x7FF0000000000000ULL) != 0x7FF0000000000000ULL;
 }
 
-static int validate_finite_neon(const double *a, uint64_t n, int require_nonneg) {
+static int validate_finite_neon(const double *restrict a, uint64_t n, int require_nonneg) {
     uint64x2_t vmask = vdupq_n_u64(0x7FF0000000000000ULL);
     uint64x2_t vbad = vdupq_n_u64(0);
     float64x2_t vzero = vdupq_n_f64(0.0);
@@ -167,7 +167,7 @@ static void pretouch_pages(void *buf, size_t bytes) {
     }
 }
 
-static void heapsort_f64(double *a, uint64_t n) {
+static void heapsort_f64(double *restrict a, uint64_t n) {
     if (n < 2) return;
     for (uint64_t start = n / 2; start > 0; ) {
         start--;
@@ -176,9 +176,13 @@ static void heapsort_f64(double *a, uint64_t n) {
         for (;;) {
             uint64_t child = root * 2 + 1;
             if (child >= n) break;
-            if (child + 1 < n && a[child] < a[child + 1]) child++;
-            if (val < a[child]) {
-                a[root] = a[child];
+            double cval = a[child];
+            if (child + 1 < n) {
+                double rval = a[child + 1];
+                if (cval < rval) { child++; cval = rval; }
+            }
+            if (val < cval) {
+                a[root] = cval;
                 root = child;
             } else {
                 break;
@@ -193,9 +197,13 @@ static void heapsort_f64(double *a, uint64_t n) {
         for (;;) {
             uint64_t child = root * 2 + 1;
             if (child >= end) break;
-            if (child + 1 < end && a[child] < a[child + 1]) child++;
-            if (val < a[child]) {
-                a[root] = a[child];
+            double cval = a[child];
+            if (child + 1 < end) {
+                double rval = a[child + 1];
+                if (cval < rval) { child++; cval = rval; }
+            }
+            if (val < cval) {
+                a[root] = cval;
                 root = child;
             } else {
                 break;
@@ -205,7 +213,7 @@ static void heapsort_f64(double *a, uint64_t n) {
     }
 }
 
-static inline double quantile_sorted(const double *s, uint64_t n, double q) {
+static inline double quantile_sorted(const double *restrict s, uint64_t n, double q) {
     if (n == 0) return 0.0;
     double idx = q * (double)(n - 1);
     uint64_t lo = (uint64_t)idx;
@@ -224,9 +232,9 @@ static inline uint64_t splitmix64_next(uint64_t *state) {
 
 /* Matched 8-accumulator (16 doubles/iter) NEON .2d centered rolling std dev */
 static void compute_rolling_std_neon(
-    const double *d, const double *pref, uint64_t n_win, uint64_t W,
-    double *out_traj, double *sort_buf,
-    double *out_mean, double *out_max, double *out_p95
+    const double *restrict d, const double *restrict pref, uint64_t n_win, uint64_t W,
+    double *restrict out_traj, double *restrict sort_buf,
+    double *restrict out_mean, double *restrict out_max, double *restrict out_p95
 ) {
     if (n_win == 0) {
         *out_mean = 0.0;
@@ -242,16 +250,30 @@ static void compute_rolling_std_neon(
     for (uint64_t i = 0; i < n_win; i++) {
         double mu = (pref[i + W] - pref[i]) * inv_w;
         float64x2_t vmu = vdupq_n_f64(mu);
-        float64x2_t a0 = vdupq_n_f64(0.0);
-        float64x2_t a1 = vdupq_n_f64(0.0);
-        float64x2_t a2 = vdupq_n_f64(0.0);
-        float64x2_t a3 = vdupq_n_f64(0.0);
-        float64x2_t a4 = vdupq_n_f64(0.0);
-        float64x2_t a5 = vdupq_n_f64(0.0);
-        float64x2_t a6 = vdupq_n_f64(0.0);
-        float64x2_t a7 = vdupq_n_f64(0.0);
+        float64x2_t a0, a1, a2, a3, a4, a5, a6, a7;
         const double *p = d + i;
         uint64_t j = 0;
+        if (W >= 16) {
+            float64x2_t x0 = vsubq_f64(vld1q_f64(p), vmu);
+            float64x2_t x1 = vsubq_f64(vld1q_f64(p + 2), vmu);
+            float64x2_t x2 = vsubq_f64(vld1q_f64(p + 4), vmu);
+            float64x2_t x3 = vsubq_f64(vld1q_f64(p + 6), vmu);
+            float64x2_t x4 = vsubq_f64(vld1q_f64(p + 8), vmu);
+            float64x2_t x5 = vsubq_f64(vld1q_f64(p + 10), vmu);
+            float64x2_t x6 = vsubq_f64(vld1q_f64(p + 12), vmu);
+            float64x2_t x7 = vsubq_f64(vld1q_f64(p + 14), vmu);
+            a0 = vmulq_f64(x0, x0);
+            a1 = vmulq_f64(x1, x1);
+            a2 = vmulq_f64(x2, x2);
+            a3 = vmulq_f64(x3, x3);
+            a4 = vmulq_f64(x4, x4);
+            a5 = vmulq_f64(x5, x5);
+            a6 = vmulq_f64(x6, x6);
+            a7 = vmulq_f64(x7, x7);
+            j = 16;
+        } else {
+            a0 = a1 = a2 = a3 = a4 = a5 = a6 = a7 = vdupq_n_f64(0.0);
+        }
         for (; j + 16 <= W; j += 16) {
             float64x2_t x0 = vsubq_f64(vld1q_f64(p + j), vmu);
             float64x2_t x1 = vsubq_f64(vld1q_f64(p + j + 2), vmu);

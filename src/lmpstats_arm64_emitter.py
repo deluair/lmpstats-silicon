@@ -637,6 +637,10 @@ class A64:
         _chk_v(d); _chk_v(n); _chk_v(m)
         self.emit(0x6E201C00 | (m << 16) | (n << 5) | d)
 
+    def movi_2d_zero(self, d: int) -> None:
+        _chk_v(d)
+        self.emit(0x6F00E400 | d)
+
     def sub_2d(self, d: int, n: int, m: int) -> None:
         _chk_v(d); _chk_v(n); _chk_v(m)
         self.emit(0x6EE08400 | (m << 16) | (n << 5) | d)
@@ -1327,7 +1331,7 @@ def emit_program() -> bytes:
     a.label("validate_finite_neon")
     a.mov_imm64(3, 0x7FF0000000000000)
     a.dup_2d_x(2, 3)         # v2 = mask
-    a.eor_16b(3, 3, 3)       # v3 = bad_accum = 0
+    a.movi_2d_zero(3)        # v3 = bad_accum = 0
     a.lsr_imm(4, 1, 1)       # pairs = n // 2
     a.cbz(4, "vf_tail")
     a.cbnz(2, "vf_loop_nn")
@@ -1454,21 +1458,21 @@ def emit_program() -> bytes:
     a.b_cond("lo", "hs_done")
     a.lsr_imm(2, 1, 1)  # start = n // 2
 
-    # Heapify phase
+    # Heapify phase (bottom-tested single back-edge + parallel left/right child addr)
     a.label("hs_build_loop")
     a.sub_imm(2, 2, 1)
     a.mov(3, 2)             # root = start
     a.ldr_d_idx8(2, 0, 3)   # d2 = val = a[start]
-    a.lsl_imm(4, 3, 1)
-    a.add_imm(4, 4, 1)      # child = 2*root + 1
-    a.label("hs_sift1")
+    a.lsl_imm(6, 3, 1)      # 2*root
+    a.add_imm(4, 6, 1)      # left = 2*root + 1
     a.cmp(4, 1)
     a.b_cond("hs", "hs_sift1_end")
-    a.ldr_d_idx8(0, 0, 4)   # d0 = a[child]
-    a.add_imm(5, 4, 1)      # child + 1
+    a.label("hs_sift1")
+    a.add_imm(5, 6, 2)      # right = 2*root + 2
+    a.ldr_d_idx8(0, 0, 4)   # d0 = a[left]
     a.cmp(5, 1)
     a.b_cond("hs", "hs_sift1_chk")
-    a.ldr_d_idx8(1, 0, 5)   # d1 = a[child+1]
+    a.ldr_d_idx8(1, 0, 5)   # d1 = a[right]
     a.fcmp_d(0, 1)
     a.csel(4, 5, 4, "lt")
     a.fcsel_d(0, 1, 0, "lt")
@@ -1477,26 +1481,28 @@ def emit_program() -> bytes:
     a.b_cond("ge", "hs_sift1_end")
     a.str_d_idx8(0, 0, 3)
     a.mov(3, 4)
-    a.lsl_imm(4, 3, 1)
-    a.add_imm(4, 4, 1)
-    a.b("hs_sift1")
+    a.lsl_imm(6, 4, 1)
+    a.add_imm(4, 6, 1)
+    a.cmp(4, 1)
+    a.b_cond("lo", "hs_sift1")
     a.label("hs_sift1_end")
     a.str_d_idx8(2, 0, 3)
     a.cbnz(2, "hs_build_loop")
 
-    # Extraction phase
+    # Extraction phase (bottom-tested single back-edge + parallel left/right child addr)
     a.sub_imm(2, 1, 1)      # end = n - 1
     a.label("hs_ext_loop")
     a.ldr_d(0, 0, 0)        # a[0] (max)
     a.ldr_d_idx8(2, 0, 2)   # d2 = val = a[end]
     a.str_d_idx8(0, 0, 2)   # a[end] = max
     a.movz(3, 0)            # root = 0
-    a.movz(4, 1)            # child = 1
+    a.movz(6, 0)            # 2*root = 0
+    a.movz(4, 1)            # left = 1
+    a.cmp_imm(2, 1)
+    a.b_cond("ls", "hs_sift2_end")
     a.label("hs_sift2")
-    a.cmp(4, 2)
-    a.b_cond("hs", "hs_sift2_end")
+    a.add_imm(5, 6, 2)      # right = 2*root + 2
     a.ldr_d_idx8(0, 0, 4)
-    a.add_imm(5, 4, 1)
     a.cmp(5, 2)
     a.b_cond("hs", "hs_sift2_chk")
     a.ldr_d_idx8(1, 0, 5)
@@ -1508,9 +1514,10 @@ def emit_program() -> bytes:
     a.b_cond("ge", "hs_sift2_end")
     a.str_d_idx8(0, 0, 3)
     a.mov(3, 4)
-    a.lsl_imm(4, 3, 1)
-    a.add_imm(4, 4, 1)
-    a.b("hs_sift2")
+    a.lsl_imm(6, 4, 1)
+    a.add_imm(4, 6, 1)
+    a.cmp(4, 2)
+    a.b_cond("lo", "hs_sift2")
     a.label("hs_sift2_end")
     a.str_d_idx8(2, 0, 3)
     a.subs_imm(2, 2, 1)
@@ -1556,7 +1563,7 @@ def emit_program() -> bytes:
     # Compute sum_W using NEON .2d
     a.ldr(0, 19, CTX["wind"])
     a.ldr(1, 19, CTX["T"])
-    a.eor_16b(0, 0, 0)
+    a.movi_2d_zero(0)
     a.lsr_imm(2, 1, 1)
     a.cbz(2, "zw_tail")
     a.label("zw_loop")
@@ -1594,7 +1601,7 @@ def emit_program() -> bytes:
     a.ldr(6, 19, CTX["sort_buf"])
 
     for vr in (0, 1, 2, 3, 4, 5, 6, 7, 18, 19, 20):
-        a.eor_16b(vr, vr, vr)
+        a.movi_2d_zero(vr)
     a.ldr_d(16, 0, 0)
     a.dup_2d_elem0(16, 16)
     a.dup_2d_elem0(17, 16)
@@ -1759,9 +1766,9 @@ def emit_program() -> bytes:
     # NEON Pass 2: centered moments m2, m3, m4
     a.ldr(0, 19, CTX["lbmp"]); a.add(0, 0, 22)
     a.dup_2d_elem0(20, 19)
-    a.eor_16b(0, 0, 0)
-    a.eor_16b(1, 1, 1)
-    a.eor_16b(2, 2, 2)
+    a.movi_2d_zero(0)
+    a.movi_2d_zero(1)
+    a.movi_2d_zero(2)
     a.lsr_imm(7, 21, 1)
     a.cbz(7, "zp2_tail")
     a.label("zp2_loop")
@@ -2019,14 +2026,12 @@ def emit_program() -> bytes:
     a.cmp(25, 23)
     a.b_cond("hs", "boot_ci_extract")
 
-    # Draw K block indices + sum blk_W
+    # Draw K block indices + sum blk_W (single bottom-tested branch)
     a.ldr(0, 19, CTX["boot_idx"])
     a.ldr(1, 19, CTX["blk_W"])
     a.fmov_d_zero(18)
-    a.movz(2, 0)
+    a.mov(2, 21)                  # remaining = K (>= 1 since 1 <= L <= T)
     a.label("boot_k_rng")
-    a.cmp(2, 21)
-    a.b_cond("hs", "boot_z_eval")
     a.add(20, 20, 26)
     a.mov(3, 20)
     a.lsr_imm(4, 3, 30); a.eor_r(3, 3, 4); a.mul(3, 3, 27)
@@ -2034,11 +2039,12 @@ def emit_program() -> bytes:
     a.lsr_imm(4, 3, 31); a.eor_r(3, 3, 4)
     a.udiv(5, 3, 22)
     a.msub(5, 5, 22, 3)
-    a.str_idx8(5, 0, 2)
+    a.str_(5, 0, 0)
+    a.add_imm(0, 0, 8)
     a.ldr_d_idx8(0, 1, 5)
     a.fadd_d(18, 18, 0)
-    a.add_imm(2, 2, 1)
-    a.b("boot_k_rng")
+    a.subs_imm(2, 2, 1)
+    a.b_cond("ne", "boot_k_rng")
 
     # Evaluate all Z zones on this shared block draw (2x unrolled gather)
     a.label("boot_z_eval")
@@ -2346,11 +2352,6 @@ def emit_program() -> bytes:
     a.fmla_2d(27, 31, 31)
     a.subs_imm(11, 11, 1)
     a.b_cond("ne", "roll_j16_loop")
-    a.b("roll_chk_tail8")
-
-    a.label("roll_zero_tail8")
-    for vr in (0, 1, 2, 3, 24, 25, 26, 27):
-        a.eor_16b(vr, vr, vr)
 
     a.label("roll_chk_tail8")
     a.cbz(14, "roll_tail_chk")
@@ -2420,6 +2421,12 @@ def emit_program() -> bytes:
     a.ldp_post_sp(29, 30, 80)
     a.ret()
 
+    # Cold path for W < 16 (keeps roll_j16_loop -> roll_chk_tail8 branchless fall-through)
+    a.label("roll_zero_tail8")
+    for vr in (0, 1, 2, 3, 24, 25, 26, 27):
+        a.movi_2d_zero(vr)
+    a.b("roll_chk_tail8")
+
     # =========================================================================
     # run_pairs_engine(x19=&Ctx)
     # =========================================================================
@@ -2463,9 +2470,9 @@ def emit_program() -> bytes:
     a.mov(1, 25)
     a.ldr(2, 19, CTX["spread_buf"])
     a.ldr(3, 19, CTX["sort_buf"])
-    a.eor_16b(0, 0, 0)
-    a.eor_16b(3, 3, 3)
-    a.eor_16b(4, 4, 4)
+    a.movi_2d_zero(0)
+    a.movi_2d_zero(3)
+    a.movi_2d_zero(4)
     a.ldr_d(1, 1, 0)
     a.ldr_d(5, 0, 0)
     a.fsub_d(1, 1, 5)
@@ -2550,7 +2557,7 @@ def emit_program() -> bytes:
     # NEON .2d centered spread std dev
     a.ldr(0, 19, CTX["spread_buf"])
     a.dup_2d_elem0(18, 17)
-    a.eor_16b(0, 0, 0)
+    a.movi_2d_zero(0)
     a.lsr_imm(1, 23, 1)
     a.cbz(1, "pr_std_tail")
     a.label("pr_std_loop")

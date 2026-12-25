@@ -224,7 +224,7 @@ def test_shipped_arm64_binary_and_operand_aware_disassembly(tmp_path: Path) -> N
     mnems = {l.split()[2] for l in neon}
     required = {
         "fadd.2d", "fsub.2d", "fmul.2d", "fmla.2d", "fmin.2d", "fmax.2d",
-        "fcmlt.2d", "fcmgt.2d", "cmeq.2d", "and.16b", "orr.16b", "eor.16b", "sub.2d",
+        "fcmlt.2d", "fcmgt.2d", "cmeq.2d", "and.16b", "orr.16b", "movi.2d", "sub.2d",
     }
     assert required.issubset(mnems), f"Missing NEON mnemonics: {required - mnems}"
 
