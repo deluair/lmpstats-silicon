@@ -3,8 +3,8 @@
 
 Runs 15 interleaved measurement repetitions (after 2 interleaved warmups) across ALL 4 engines:
   1. dist/lmpstats_arm64 (raw Python-emitted ARM64+NEON Mach-O, zero libc/libm)
-  2. baselines/c/lmpstats_c_simd (matched 8-accumulator NEON-C, clang -O3)
-  3. baselines/c/lmpstats_c (matched Scalar-C, clang -O3 -fno-tree-vectorize -fno-slp-vectorize)
+  2. baselines/c/lmpstats_c_simd (matched 8-accumulator NEON-C, clang -O3 -mcpu=native)
+  3. baselines/c/lmpstats_c (matched Scalar-C, clang -O3 -mcpu=native -fno-tree-vectorize -fno-slp-vectorize)
   4. Independent Python/NumPy oracle (scripts/oracle.py)
 
 Records live CNTFRQ_EL0 per binary, converts ticks to nanoseconds using
@@ -13,6 +13,8 @@ overflow-safe integer arithmetic, verifies Class-A (< 1e-12) oracle agreement
 exact NYISO corridor Total/Congestion/Losses decompositions and L=168h
 block-length sensitivity CIs, and writes `data/benchmark_results.json`.
 """
+
+from __future__ import annotations
 
 import argparse
 import datetime as dt

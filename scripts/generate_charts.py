@@ -38,7 +38,7 @@ def make_benchmark_chart(data: dict) -> Path:
     proto = data["benchmark_protocol"]
 
     fig = plt.figure(figsize=(16.6, 10.6), dpi=180, facecolor=BG)
-    gs = fig.add_gridspec(2, 2, hspace=0.38, wspace=0.26, left=0.13, right=0.975, top=0.88, bottom=0.09)
+    gs = fig.add_gridspec(2, 2, hspace=0.38, wspace=0.26, left=0.155, right=0.975, top=0.88, bottom=0.09)
 
     cpu = data["environment"]["cpu_brand"]
     arm_sz = b["arm64_neon"]["bytes"]
@@ -59,8 +59,8 @@ def make_benchmark_chart(data: dict) -> Path:
     ax1 = fig.add_subplot(gs[0, 0], facecolor=PANEL)
     labels = [
         "Raw ARM64+NEON\n(Zero-libc, 8-acc)",
-        "Matched NEON-C\n(clang -O3, 8-acc)",
-        "Matched Scalar-C\n(no-vectorize)",
+        "Matched NEON-C\n(-O3 -mcpu=native, 8-acc)",
+        "Matched Scalar-C\n(-O3 -mcpu=native, no-vec)",
         "Python / NumPy\nOracle",
     ]
     vals = [

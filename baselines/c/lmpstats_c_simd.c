@@ -1,6 +1,6 @@
 /*
  * Matched NEON-C SIMD baseline for NYISO Wholesale Electricity LMP Analytics.
- * Compiled with: clang -O3 -std=c11 -Wall -Wextra -Werror
+ * Compiled with: clang -O3 -mcpu=native -std=c11 -Wall -Wextra -Werror
  * Uses explicit ARM64 NEON float64x2_t intrinsics with matched 8-accumulator
  * (16 doubles/iter) rolling variance unrolling, identical algorithm, binary contract
  * (LMP1 -> LMPO), exit codes (0..11), private read() copy, fd-based aliasing guard,

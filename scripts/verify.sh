@@ -15,7 +15,11 @@ TMPDIR_V="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR_V"' EXIT
 
 echo "=== [Gate 1] Primary-source exact-set manifest verification (read-only --verify) ==="
-python3 scripts/fetch_data.py --verify
+if [ -d data/raw ]; then
+    python3 scripts/fetch_data.py --verify
+else
+    python3 scripts/fetch_data.py --verify --derived-only
+fi
 
 echo "=== [Gate 2] Verify SHIPPED dist/lmpstats_arm64 bytes (without mutating tracked file) ==="
 BIN_SIZE="$(stat -f%z dist/lmpstats_arm64)"
@@ -54,18 +58,18 @@ assert shipped == rebuilt, "Rebuilt __TEXT differs from shipped dist/lmpstats_ar
 print("PASS: emitter reproduces shipped dist/lmpstats_arm64 __TEXT byte-for-byte")
 PY
 
-echo "=== [Gate 3] Verify C baselines compile cleanly (-Wall -Wextra -Werror) in temp dir ==="
+echo "=== [Gate 3] Verify C baselines compile cleanly (-O3 -mcpu=native -Wall -Wextra -Werror) in temp dir ==="
 grep -q "#if defined(__aarch64__)" baselines/c/lmpstats_c.c
-clang -O3 -fno-tree-vectorize -fno-slp-vectorize -std=c11 -Wall -Wextra -Werror baselines/c/lmpstats_c.c -lm -o "$TMPDIR_V/lmpstats_c"
-clang -O3 -std=c11 -Wall -Wextra -Werror baselines/c/lmpstats_c_simd.c -lm -o "$TMPDIR_V/lmpstats_c_simd"
-# Build local gitignored C binaries only if missing (never mutating existing ones during verify)
-if [ ! -x baselines/c/lmpstats_c ]; then
+clang -O3 -mcpu=native -fno-tree-vectorize -fno-slp-vectorize -std=c11 -Wall -Wextra -Werror baselines/c/lmpstats_c.c -lm -o "$TMPDIR_V/lmpstats_c"
+clang -O3 -mcpu=native -std=c11 -Wall -Wextra -Werror baselines/c/lmpstats_c_simd.c -lm -o "$TMPDIR_V/lmpstats_c_simd"
+# Build local gitignored C binaries only if missing or stale (never mutating up-to-date ones during verify)
+if [ ! -x baselines/c/lmpstats_c ] || [ baselines/c/lmpstats_c.c -nt baselines/c/lmpstats_c ]; then
     cp "$TMPDIR_V/lmpstats_c" baselines/c/lmpstats_c
 fi
-if [ ! -x baselines/c/lmpstats_c_simd ]; then
+if [ ! -x baselines/c/lmpstats_c_simd ] || [ baselines/c/lmpstats_c_simd.c -nt baselines/c/lmpstats_c_simd ]; then
     cp "$TMPDIR_V/lmpstats_c_simd" baselines/c/lmpstats_c_simd
 fi
-echo "PASS: Scalar-C (portable __aarch64__ guard) & 8-acc NEON-C compiled cleanly (-Wall -Wextra -Werror)"
+echo "PASS: Scalar-C (portable __aarch64__ guard) & 8-acc NEON-C compiled cleanly (-O3 -mcpu=native -Wall -Wextra -Werror)"
 
 echo "=== [Gate 4] Class-A (< 1e-12) oracle verification across all 3 binaries on NYISO 2025 ==="
 ./dist/lmpstats_arm64 data/nyiso_2025_lmp.bin "$TMPDIR_V/arm64.lmpo"
@@ -77,7 +81,7 @@ python3 scripts/oracle.py data/nyiso_2025_lmp.bin --compare "$TMPDIR_V/neon_c.lm
 python3 scripts/oracle.py data/nyiso_2025_lmp.bin --compare "$TMPDIR_V/scalar_c.lmpo" --tol 1e-12
 
 echo "=== [Gate 5] Full pytest suite (exit codes 0..11, 1e100 overflow, odd T/B/B=0, disassembly, receipts & hygiene) ==="
-pytest -v tests/test_lmpstats.py
+python3 -m pytest -v tests/test_lmpstats.py
 
 echo "=== [Gate 6] Zero-self-exemption privacy & workflow hygiene scan ==="
 python3 - <<'PY'

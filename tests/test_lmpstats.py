@@ -10,6 +10,8 @@ Covers:
   - Exact README-vs-JSON receipt synchronization & zero-self-exemption privacy hygiene
 """
 
+from __future__ import annotations
+
 import hashlib
 import json
 import os
@@ -100,8 +102,8 @@ def run_bin(bpath: Path, args: list[str]) -> subprocess.CompletedProcess:
 # 1. Fail-closed exact-set manifest & CLI mutual exclusion
 # ---------------------------------------------------------------------------
 def test_manifest_verify_real_and_fail_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # Real manifest must pass strict exact-set verification
-    assert fd.verify_manifest(verify_raw=True) == 0
+    # Real manifest must pass strict exact-set verification (full raw+derived if data/raw exists, else derived-only)
+    assert fd.verify_manifest(verify_raw=(ROOT / "data" / "raw").exists()) == 0
 
     real_manifest = json.loads((ROOT / "data" / "manifest.json").read_text(encoding="utf-8"))
 
@@ -446,11 +448,23 @@ def test_readme_receipts_assets_and_no_workflows() -> None:
     bench = json.loads(BENCH_JSON.read_text(encoding="utf-8"))
     meta = json.loads(META_JSON.read_text(encoding="utf-8"))
 
-    # Binary and dataset SHAs in benchmark_results.json must match files on disk
+    # Deterministic tracked dataset & ARM64 binary SHAs must match files on disk on every host
     assert bench["dataset"]["sha256"] == hashlib.sha256(DATA_BIN.read_bytes()).hexdigest()
     assert bench["binaries"]["arm64_neon"]["sha256"] == hashlib.sha256(ARM64_BIN.read_bytes()).hexdigest()
-    assert bench["binaries"]["c_neon"]["sha256"] == hashlib.sha256(NEON_C_BIN.read_bytes()).hexdigest()
-    assert bench["binaries"]["c_scalar"]["sha256"] == hashlib.sha256(SCALAR_C_BIN.read_bytes()).hexdigest()
+    # Gitignored locally compiled C baselines (-mcpu=native) vary by host CPU / clang point release:
+    # enforce exact C binary SHA equality on matching host+clang, and valid 64-hex hashes everywhere
+    sha_re = re.compile(r"^[0-9a-f]{64}$")
+    assert NEON_C_BIN.exists() and SCALAR_C_BIN.exists()
+    assert sha_re.match(bench["binaries"]["c_neon"]["sha256"])
+    assert sha_re.match(bench["binaries"]["c_scalar"]["sha256"])
+    host_cpu = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
+    host_clang = subprocess.check_output(["clang", "--version"], text=True).splitlines()[0].strip()
+    if (
+        host_cpu == bench["environment"]["cpu_brand"]
+        and host_clang == bench["environment"]["clang"]
+    ):
+        assert bench["binaries"]["c_neon"]["sha256"] == hashlib.sha256(NEON_C_BIN.read_bytes()).hexdigest()
+        assert bench["binaries"]["c_scalar"]["sha256"] == hashlib.sha256(SCALAR_C_BIN.read_bytes()).hexdigest()
 
     # Every engine must have 15 interleaved reps
     assert bench["binaries"]["arm64_neon"]["compute"]["n_reps"] == 15

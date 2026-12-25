@@ -1,6 +1,6 @@
 /*
  * Scalar-C baseline for NYISO Wholesale Electricity LMP Analytics.
- * Compiled with: clang -O3 -fno-tree-vectorize -fno-slp-vectorize -std=c11 -Wall -Wextra -Werror
+ * Compiled with: clang -O3 -mcpu=native -fno-tree-vectorize -fno-slp-vectorize -std=c11 -Wall -Wextra -Werror
  * Implements the exact same algorithm, binary contract (LMP1 -> LMPO), exit codes (0..11),
  * private read() copy, fd-based aliasing guard, deferred ftruncate, output finiteness guard,
  * pre-touched buffers, and timer boundaries as dist/lmpstats_arm64 and lmpstats_c_simd.

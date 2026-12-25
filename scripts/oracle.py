@@ -8,6 +8,8 @@ moving-block bootstrap CI using NumPy, and compares an LMPO binary to `< 1e-12`
 while reporting bounded error, true unfloored relative error, and absolute error.
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import math
